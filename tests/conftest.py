@@ -31,3 +31,9 @@ def no_fund_network(monkeypatch):
     def stub(t):
         raise LookupError("no fund data")
     monkeypatch.setattr("nordic_desk.lookthrough.yf_top_holdings", stub)
+
+
+@pytest.fixture(autouse=True)
+def no_second_price_source(monkeypatch):
+    """Tests never call the second price source, even when the owner has ALPHAVANTAGE_API_KEY set; crosscheck tests pass a key and a fake fetcher."""
+    monkeypatch.delenv("ALPHAVANTAGE_API_KEY", raising=False)

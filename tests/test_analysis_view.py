@@ -57,7 +57,9 @@ def test_standin_note_shown():
 
 def test_picker_groups_and_slug_links():
     html = analysis_page(make(), PICK)
-    assert '<optgroup label="Holdings">' in html and 'value="_OMXH25.html"' in html and 'value="EXMPL.html" selected' in html
+    assert 'role="combobox"' in html and "window.stockSearch" in html and "/api/analysis?t=" in html
+    desk = json.loads(re.search(r'id="pick-desk">(.*?)</script>', html, re.S).group(1))
+    assert {"ticker": "^OMXH25", "href": "_OMXH25.html"}.items() <= next(x for x in desk if x["ticker"] == "^OMXH25").items()
     idx = analysis_index(PICK)
     assert 'href="_OMXH25.html"' in idx and "Ideas" in idx and 'href="../desk.html"' in idx
 
@@ -119,7 +121,7 @@ EXPECTED = {"anchor": 0.139, "analyst": 0.12, "signal": None, "combined": 0.1294
 
 def test_expected_card_in_rail_only_when_known():
     p = make()
-    assert "Expected 12 m" not in visible(analysis_page(p, PICK))
+    assert "Expected 12 m" not in visible(analysis_page(p, PICK)).split('<aside class="rail"', 1)[1].split("</aside>", 1)[0]  # the Guide panel names it too
     html = analysis_page({**p, "expected": EXPECTED}, PICK)
     rail = visible(html).split('<aside class="rail"', 1)[1].split("</aside>", 1)[0]
     assert "Expected 12 m" in rail and "+12.9%" in rail and "+12%" in rail and "not used" in rail
@@ -128,3 +130,59 @@ def test_expected_card_in_rail_only_when_known():
 
 def test_labels_are_sentence_case():
     assert "uppercase" not in analysis_page(make(), PICK)
+
+
+def test_verdict_strip_sits_above_a_full_width_chart():
+    html = analysis_page(make(), PICK)
+    assert html.index('<aside class="rail"') < html.index('id="chart"')
+    from nordic_desk.views.analysis import CSS
+    assert "330px" not in CSS  # no side rail column: the chart takes the full width
+    v = html.split('<div class="verdict">', 1)[1]
+    assert v.index('class="vh"') < v.index('class="vw"') < v.index("</ul>")
+
+
+def test_box_values_do_not_break_mid_number():
+    from nordic_desk.views.analysis import CSS
+    assert re.search(r"\.box \.v \{[^}]*white-space: nowrap", CSS)
+
+
+def test_long_names_are_shortened_with_full_name_as_title():
+    long = "Example Semiconductor Manufacturing Company Limited"
+    rows = [dict(ROWS[0], name=long)]
+    pick = [Subject("EXMPL", long, ("held",), "")]
+    idx = analysis_index(pick, rows)
+    row = re.search(r'<tr data-t="EXMPL".*?</th>', idx, re.S).group(0)
+    assert f'title="{long}"' in row and ">Example Semiconductor Manufacturing</a>" in row
+    phone = idx[idx.index('an-index phone-list'):]
+    assert "<b>Example Semiconductor Manufacturing</b>" in phone and f'title="{long}"' in phone
+
+
+def test_name_cells_cut_with_ellipsis():
+    idx = analysis_index(PICK, ROWS)
+    css = re.search(r"\.nmw a \{[^}]*\}", idx).group(0)
+    assert "text-overflow: ellipsis" in css and "white-space: nowrap" in css
+
+
+PANEL = {"n": 3, "mean": 96.67, "median": 90.0, "low": 80.0, "high": 120.0, "bull": 2, "neutral": 1, "bear": 1,
+         "price": 100.0, "upside_median": -0.10, "upside_mean": -0.033,
+         "recent": [{"date": "2025-11-12", "firm": "Delta Securities", "grade": "Buy", "side": "bull", "target": None, "prior": None, "upside": None},
+                    {"date": "2025-11-01", "firm": "Bravo & Co", "grade": "Hold", "side": "neutral", "target": 90.0, "prior": 110.0, "upside": -0.10}],
+         "trend": {"raises": 1, "cuts": 2, "upgrades": 1, "downgrades": 1, "days": 90}}
+
+
+def test_analysts_panel_shows_consensus_range_actions_and_trend():
+    p = make()
+    p["analysts"] = PANEL
+    v = visible(analysis_page(p, PICK))
+    assert 'id="analysts"' in analysis_page(p, PICK)
+    assert "Bullish 2" in v and "Neutral 1" in v and "Bearish 1" in v
+    assert "Median target" in v and "90.00" in v and "120.00" in v and "80.00" in v
+    assert "Bravo &amp; Co" in v and "90.00<span class=\"fr\"> from 110.00" in v and "Delta Securities" in v
+    assert "1 raised, 2 cut" in v and "Yahoo Finance" in v
+    assert not re.search(r"\bBuy\b", v)  # the desk shows sides, never buy/sell words
+
+
+def test_no_analysts_panel_without_data():
+    p = make()
+    p["analysts"] = None
+    assert 'id="analysts"' not in analysis_page(p, PICK)

@@ -1,13 +1,16 @@
 """Ideas and search: one candidate card per stock or ETF, with analyst signals and the portfolio before and after."""
 from __future__ import annotations
 
-from .core import cls, day, esc, eur, line_chart, nav, num, page, pct
+from ..names import short_name
+from .core import cls, day, esc, eur, line_chart, masthead, num, page, pct, refresh_note
 from .huurre import CSS as DESK_CSS
 
 GROUPS = [("diversify", "Diversify away from IT"), ("growth", "IT and AI growth"), ("searched", "Your searches")]
 STATUS_CLASS = {"below buy threshold": "up", "above sell threshold": "down"}
+STATUS_TAG = {"below buy threshold": "good", "above sell threshold": "wait"}
 
 CSS = DESK_CSS + """
+.warnline { font-size: var(--text-sm); border-inline-start: 3px solid var(--color-own); padding-inline-start: var(--space-sm); color: var(--color-ink-2); margin-top: var(--space-xs); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 36rem), 1fr)); gap: var(--gap); }
 .card { border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-md); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); align-content: start; min-width: 0; }
 .card h3 { font-size: var(--text-xl); }
@@ -78,6 +81,7 @@ CSS += """
 .tabs button:hover { background: var(--color-paper-2); }
 .tabs button[aria-pressed="true"] { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-ink); }
 .tabs .n { font-family: var(--font-num); opacity: 0.75; margin-inline-start: var(--space-2xs); }
+@media (max-width: 720px) { .tabs { scrollbar-width: none; padding-inline-end: 28px; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } }
 .idea-head, details.idea > summary { display: grid; grid-template-columns: minmax(0, 2.6fr) minmax(0, 1.3fr) repeat(3, minmax(0, 0.9fr)) minmax(0, 1.7fr); gap: var(--space-sm); align-items: center; padding: var(--space-xs) var(--space-sm); }
 .idea-head { font-size: var(--text-sm); color: var(--color-muted); border-bottom: var(--rule-hair) solid var(--color-rule); }
 .idea-head .r, details.idea > summary .r { text-align: end; }
@@ -89,7 +93,14 @@ details.idea[open] > summary { background: var(--color-sel); }
 details.idea .nm b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 details.idea .nm .tk { font-size: var(--text-sm); color: var(--color-muted); }
 details.idea > summary .num { white-space: nowrap; }
-details.idea .st .status { font-size: var(--text-sm); white-space: nowrap; }
+details.idea .st .tags { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
+details.idea .nm .tk { display: flex; align-items: center; gap: var(--space-2xs); font-family: var(--font-num); }
+.grp { font-family: var(--font-body); font-size: 0.7rem; color: var(--color-muted); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 4px; padding: 0 4px; }
+.finder .note:empty, .finder .hits:empty { display: none; }
+.finder .chips { margin: 0; }
+details.idea .st .tag { font-size: var(--text-xs); font-weight: 600; border-color: currentColor; white-space: nowrap; }
+details.idea .st .tag.good { color: var(--color-up); } details.idea .st .tag.wait { color: var(--color-down); }
+details.idea .st .tag.str { color: var(--color-own); } details.idea .st .tag.neu { color: var(--color-muted); }
 details.idea .st { display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); }
 details.idea .st::after { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid var(--color-muted); border-bottom: 2px solid var(--color-muted); transform: rotate(45deg); margin-inline-end: var(--space-2xs); transition: transform var(--dur-micro) var(--ease-out); }
 details.idea[open] .st::after { transform: rotate(-135deg); }
@@ -479,7 +490,7 @@ def plan_section(plan: dict | None) -> str:
 {note}{skip}</div></section>""".replace(f"€{plan['amount']:,.0f}", "€" + f"{plan['amount']:,.0f}".replace(",", chr(0x202F)))
 
 
-def idea_row(c: dict, fc: dict | None) -> str:
+def idea_row(c: dict, fc: dict | None, v: dict | None = None) -> str:
     """The compact one-line summary that opens into the full card."""
     a = c.get("analysts") or {}
     up, tm = a.get("upside"), a.get("target_mean")
@@ -487,29 +498,38 @@ def idea_row(c: dict, fc: dict | None) -> str:
     real = pct(up - fc["targets"]["rates"]["overshoot"], 0) if fc and up is not None else "–"
     exp = ((fc or {}).get("expected") or {}).get(c["ticker"])
     status = a.get("status") or "no analyst view"
-    return (f'<span class="nm"><b>{esc(c["name"])}</b><span class="tk">{esc(c["ticker"])}</span></span>'
+    v = v or {}
+    held = '<span class="grp">held</span>' if v.get("group") == "held" else ""
+    verdict = f'<span class="tag {esc(v["cls"])}" title="{esc(v.get("line", ""))}">{esc(v["verdict"])}</span>' if v.get("verdict") else ""
+    tk = f'<span class="tk">{esc(c["ticker"])}{held}</span>' if c["name"] != c["ticker"] else f'<span class="tk">{held}</span>'
+    return (f'<span class="nm" title="{esc(c["name"])}"><b>{esc(short_name(c["name"], c["ticker"]))}</b>{tk}</span>'
             f'<span class="num r" data-l="Price">{esc(price)}</span>'
             f'<span class="num r" data-l="Analyst upside">{pct(up, 0) if up is not None else "–"}</span>'
             f'<span class="num r" data-l="Realistic">{real}</span>'
             f'<span class="num r" data-l="Expected 12 m">{pct(exp["combined"], 1) if exp and exp.get("combined") is not None else "–"}</span>'
-            f'<span class="st"><span class="status {STATUS_CLASS.get(status, "flat")}">{esc(status.capitalize())}</span></span>')
+            f'<span class="st"><span class="tags">{verdict}<span class="tag {STATUS_TAG.get(status, "neu")}">{esc(status.capitalize())}</span></span></span>')
 
 
-def cards_page(doc: dict, plan: dict | None = None, forecasts: dict | None = None) -> str:
+def cards_page(doc: dict, plan: dict | None = None, forecasts: dict | None = None, today: str | None = None,
+               verdicts: dict | None = None, watchlists: dict | None = None) -> str:
+    """`verdicts` is the analysis index (ticker -> verdict, cls, line, group): rows then carry the verdict and a held tag."""
+    from . import watchlists as wlv
+    verdicts = verdicts or {}
     rows, tabs, shown = [], [], set()
     amount = doc.get("meta", {}).get("default_amount")
+    ref_line, ref_warn = refresh_note(doc.get("meta", {}).get("refreshed"), today)
     for key, title in GROUPS:
         tickers = [t for t in doc.get("groups", {}).get(key, []) if t in doc["cards"] and t not in shown]  # each card once
         shown.update(tickers)
         if tickers:
             tabs.append(f'<button type="button" data-g="{key}" aria-pressed="{str(key == "growth").lower()}">{title} <span class="n">{len(tickers)}</span></button>')
-            rows += [f'<details class="idea" data-group="{key}"><summary>{idea_row(doc["cards"][t], forecasts)}</summary>'
+            rows += [f'<details class="idea" data-group="{key}"><summary>{idea_row(doc["cards"][t], forecasts, verdicts.get(t))}</summary>'
                      f'{card_html(doc["cards"][t], amount, forecasts)}</details>' for t in tickers]
     tabs.sort(key=lambda b: 'data-g="growth"' not in b)  # the owner's main area first; dedupe order above stays as it was
     if tabs:
         tabs.append(f'<button type="button" data-g="all" aria-pressed="false">All <span class="n">{len(shown)}</span></button>')
     head = ('<div class="idea-head" aria-hidden="true"><span>Stock</span><span class="r">Price</span><span class="r">Analyst upside</span>'
-            '<span class="r">Realistic</span><span class="r">Expected 12 m</span><span>Status</span></div>')
+            '<span class="r">Realistic</span><span class="r">Expected 12 m</span><span>Verdict · analysts</span></div>')
     found = '<button type="button" data-g="found" aria-pressed="false" hidden>Found now <span class="n">0</span></button>'
     groups = [f'<section class="container sec ideas" aria-label="Ideas"><div class="tabs" role="group" aria-label="Idea groups">{found}{"".join(tabs)}</div>'
               f'{head}<div class="idea-list" id="idea-list">{"".join(rows)}</div>'
@@ -517,11 +537,10 @@ def cards_page(doc: dict, plan: dict | None = None, forecasts: dict | None = Non
     errors = doc.get("errors") or {}
     banner = alert_banner(doc.get("alerts") or [], "#")
     err = (f'<p class="container errors">Skipped: {esc("; ".join(f"{t} ({e})" for t, e in errors.items()))}</p>' if errors else "")
-    body = f"""<header class="bar"><div class="container"><a class="mark" href="index.html" aria-label="Huurre, home">Huurre</a>
-<nav aria-label="Views">{nav("Ideas")}</nav></div></header>
-<main><div class="container sec"><h1>Ideas and search</h1><p class="sub">Analyst views and what each would do to your portfolio. Prices and targets in the listing currency, portfolio numbers in euros. Data from Yahoo Finance, close {day(doc["meta"]["close"])}.</p></div>
-{banner}{plan_section(plan)}<div class="container">{finder()}</div>
+    body = f"""{masthead("Ideas", doc.get("meta"))}
+<main><div class="container sec"><h1>Ideas and search</h1><p class="sub">Analyst views and what each would do to your portfolio. Prices and targets in the listing currency, portfolio numbers in euros. Data from Yahoo Finance, close {day(doc["meta"]["close"])}{ref_line}.</p>{ref_warn}</div>
+{banner}{plan_section(plan)}{wlv.ideas_block(watchlists)}<div class="container">{finder()}</div>
 {"".join(groups)}{err}</main>
 <footer class="foot"><div class="container"><p>Buy threshold: the price that leaves the configured margin of upside to the analysts' mean target. Sell threshold: the mean target. Ideas come from config/ideas.toml and are a list to edit, not recommendations.</p><p>Not investment advice.</p></div></footer>"""
-    return page("Huurre ideas", "Search results and ideas with analyst signals and portfolio impact.", "huurre",
-                "P3 H3 E3 S3 R3 V2 · weakest: V, a card holds many numbers; the status line and the effect column carry the read", CSS, body, JS)
+    return page("Ideas", "Search results and ideas with analyst signals and portfolio impact.", "huurre",
+                "P3 H3 E3 S3 R3 V2 · weakest: V, a card holds many numbers; the status line and the effect column carry the read", CSS + wlv.CSS, body, JS + wlv.SCRIPT)

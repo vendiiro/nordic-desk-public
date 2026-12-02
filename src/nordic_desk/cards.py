@@ -187,8 +187,8 @@ def write_cards(tickers: list[str], group: str, out_dir: Path = Path("out"), pri
     amounts, default_amount = load_card_amounts(target_path)
     held = list(dict.fromkeys(p.ticker for p in load_holdings(holdings_path).positions if p.ticker))
     update(list(dict.fromkeys(tickers + held + [MARKET, FX])), root=price_root)
-    from .build import last_full_close  # a bar dated today may still be the open session
-    end = end or last_full_close(prices.load(MARKET, root=price_root))
+    from .build import market_close  # a bar dated today may still be the open session
+    end = end or market_close(price_root)
     path = Path(out_dir) / "cards.json"
     doc = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"cards": {}, "groups": {}, "errors": {}}
     ups = holding_upsides(holdings_path, price_root, end, get_data)

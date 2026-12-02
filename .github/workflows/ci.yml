@@ -1,0 +1,21 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run --no-sync pytest -q
+  privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No private files tracked
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)(data|out|profiles)/|\.local\.' || true)
+          if [ -n "$bad" ]; then echo "Private paths tracked:"; echo "$bad"; exit 1; fi

@@ -46,7 +46,7 @@ def test_one_stock_and_amount_drive_the_page():
     html = forecasts_page(D, 2000)
     assert '<label for="fc-stock"' in html and '<label for="fc-amount"' in html
     assert re.search(r'<input id="fc-amount" type="number" inputmode="numeric" min="1" max="10000000" value="2000"', html)
-    assert html.count("<select") == 1 and 'id="fc-summary"' in html and 'aria-live="polite"' in html
+    assert "<select" not in html and 'role="combobox"' in html and 'id="fc-summary"' in html and 'aria-live="polite"' in html
 
 
 def test_segmented_controls_use_fieldset_legend():
@@ -91,3 +91,94 @@ def test_page_has_expected_section_and_vol_sizing():
     v = visible(html)
     assert 'id="expected"' in html and "Rapach" in v and "Moreira" in v and "2015–2026" in v
     assert not re.search(r"\bwill\b", v, re.I)
+
+
+def _led(**kw):
+    base = {"saved": 0, "pending": 0, "checked": 0, "checked_all": 0, "calls": 0, "note": None, "show": False, "first": None, "first_due": None, "right": 0,
+            "mean_error": None, "mae": None, "targets": {"checked": 0, "reached": 0}, "rows": []}
+    return {**base, **kw}
+
+
+def test_ledger_block_empty_states():
+    html = visible(forecasts_page({**D, "ledger": _led()}, 2000))
+    assert 'id="ledger"' in html and "Our 12-month calls, checked" in html and "No calls saved yet" in html
+    html = visible(forecasts_page({**D, "ledger": _led(saved=23, pending=23, first="2026-11-30", first_due="2027-11-30")}, 2000))
+    assert "23 calls saved since 2026-11-30" in html and "2027-11-30" in html and "once 5 calls are checked" in html
+    assert 'id="lg-rows"' not in html
+    assert 'id="ledger"' not in visible(forecasts_page(D, 2000))  # older data without the key
+
+
+def test_ledger_block_facts_and_table():
+    row = {"ticker": "AAA", "made": "2026-01-05", "expected": 0.125, "realised": 0.2, "spy": 0.05, "error": 0.075, "call_right": True,
+           "target_reached": None}
+    led = _led(saved=9, checked=5, checked_all=7, calls=5, pending=4, show=True, first="2026-01-05", right=3, mean_error=0.02, mae=0.044,
+               targets={"checked": 4, "reached": 2}, rows=[row])
+    html = visible(forecasts_page({**D, "ledger": led}, 2000))
+    for s in ("Calls checked", "Beat-SPY call right", "3 of 5", "Typical miss", "4.4 pp", "Analyst target reached", "2 of 4",
+              'id="lg-rows"', "Expected, € %", "Realised, € %", "vs SPY, pp", "Right", "none set", 'aria-sort', "not investment advice",
+              "Yahoo Finance", "overlap"):
+        assert s in html, s
+    assert "+15.0" in html  # vs SPY: 20% − 5%
+    assert "will return" not in html.lower()
+
+
+def test_ledger_block_says_when_this_run_saved_nothing():
+    html = visible(forecasts_page({**D, "ledger": _led(note="open session")}, 2000))
+    assert "not saved on this run" in html
+
+
+def test_sections_are_collapsible_with_key_figure():
+    html = forecasts_page({**D, "ledger": _led()}, 2000)
+    secs = re.findall(r'<details class="sec"[^>]*id="(\w+)"', html)
+    assert secs == ["expected", "ledger", "scorecard", "lump", "targets"]
+    assert html.count("<details") == html.count("</details>") == 5
+    assert html.count('class="sk') >= 5  # a key figure in every summary row
+
+
+def test_default_open_sections_are_expected_only():
+    html = forecasts_page({**D, "ledger": _led()}, 2000)
+    assert re.search(r'<details class="sec" id="expected" open', html)
+    assert not re.search(r'<details class="sec" id="(ledger|scorecard|lump|targets)"[^>]*\sopen', html)
+
+
+def test_jump_list_and_open_all():
+    html = forecasts_page({**D, "ledger": _led()}, 2000)
+    for k in ("expected", "ledger", "scorecard", "lump", "targets"):
+        assert f'href="#{k}"' in html
+    assert 'id="fc-openall"' in html
+
+
+def test_print_and_noscript_open_everything():
+    html = forecasts_page(D, 2000)
+    assert "@media print" in html and "details.sec > .sb" in html
+
+
+def test_stock_names_open_the_drawer_and_drawer_is_accessible():
+    html = forecasts_page(D, 2000)
+    assert 'data-stock="AAA"' in html  # table names are buttons/links for the drawer
+    assert 'id="fc-drawer"' in html and 'role="dialog"' in html and 'aria-modal="true"' in html
+    assert 'aria-label="Close' in html and 'data-range="156"' in html and 'Open full analysis' in html
+
+
+def test_drawer_data_has_no_holdings_amounts():
+    assert "shares" not in forecasts_page(D, 2000).lower()
+
+
+def test_hero_with_four_facts():
+    html = forecasts_page(D, 2000)
+    assert 'class="hero"' in html and 'id="fc-hero"' in html
+
+
+def test_stock_picker_is_a_searchable_combobox_with_a_clock():
+    html = forecasts_page(D, 2000)
+    assert 'id="fc-stock"' in html and 'aria-controls="fc-stock-list"' in html and 'role="listbox"' in html
+    assert 'id="fc-stock-status"' in html and 'aria-live="polite"' in html
+    assert "window.stockSearch" in html and "/api/stock?t=" in html and "/api/universe?q=" in html
+
+
+def test_rebuilt_target_record_names_source_and_caveats():
+    rb = {**D["targets"]["rates"], "source": "rebuilt from Yahoo rating history (120) + own record (0)", "n_checked": 120,
+          "met_12m": 0.4, "met_any": 0.62, "overshoot": 0.12}
+    d = {**D, "targets": {**D["targets"], "rates": rb}}
+    v = visible(forecasts_page(d, 2000))
+    assert "rebuilt from Yahoo rating history (120)" in v and "a little flattering" in v and "first can be checked" not in v

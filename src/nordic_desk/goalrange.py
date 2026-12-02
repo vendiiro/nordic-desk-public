@@ -203,7 +203,7 @@ def build_goal(panel: pd.DataFrame, values: dict[str, float], cash: float, close
     if ledger_path is not None:
         if record:  # weights are today's: rows dated in the past would be hindsight
             ledger.record(ledger_path, rows)
-        pending = {t for r in ledger.read(ledger_path) if r["scored"] is None for t in r["weights"]}
+        pending = {t for r in ledger.read(ledger_path) if r["scored"] is None for t in r.get("weights", {})}  # stock rows have none
         ledger.score(ledger_path, score_panel(pending) if score_panel and pending else panel)
         summary = ledger.summary(ledger.read(ledger_path))
     return {"available": True, "close": close, "value": total, "excluded": excluded, "goals_file": goals.from_file,

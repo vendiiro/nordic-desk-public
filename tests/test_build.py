@@ -70,6 +70,21 @@ def test_default_end_skips_today(tmp_path):
     assert last_full_close(spy, today=pd.Timestamp("2026-01-15")) == "2026-01-14"
 
 
+def test_close_follows_any_open_market(tmp_path):
+    """A US holiday (no SPY bar) must not hold the desk back a day while Helsinki traded."""
+    from nordic_desk import prices
+    from nordic_desk.build import market_close
+    spy = pd.Series([1.0, 2.0], index=pd.to_datetime(["2026-11-24", "2026-11-25"]), name="SPY")
+    omx = pd.Series([1.0, 2.0, 3.0], index=pd.to_datetime(["2026-11-24", "2026-11-25", "2026-11-26"]), name="^OMXH25")
+    for t, s in (("SPY", spy), ("^OMXH25", omx)):
+        prices.update([t], root=tmp_path, fetch=lambda _t, _s, s=s: s)
+    assert market_close(tmp_path, today=pd.Timestamp("2026-11-27")) == "2026-11-26"
+    assert market_close(tmp_path, today=pd.Timestamp("2026-11-26")) == "2026-11-25"  # today's own bar may still be open
+    only_spy = tmp_path / "x"
+    prices.update(["SPY"], root=only_spy, fetch=lambda _t, _s: spy)
+    assert market_close(only_spy, today=pd.Timestamp("2026-11-27")) == "2026-11-25"
+
+
 def run(tmp_path, holdings="config/holdings.example.toml", watch=WATCH):
     store = tmp_path / "prices"
     fill_store(store)
@@ -215,3 +230,54 @@ def test_ledger_skips_a_build_on_a_past_close(tmp_path):
     build(end="2026-01-09", price_root=store, holdings_path="config/holdings.example.toml", watchlist=WATCH, out_dir=tmp_path / "out",
           goals_path="config/goals.example.toml")
     assert not (tmp_path / "ledger" / "forecasts.jsonl").exists()  # weights are today's: a past date would be hindsight
+
+
+def test_goal_ledger_tolerates_stock_rows_in_the_same_file(tmp_path):
+    from nordic_desk import ledger
+    store = tmp_path / "prices"
+    fill_store(store)
+    p = tmp_path / "ledger" / "forecasts.jsonl"
+    stock = ledger.make_stock_row("2026-01-05", "AAA", {"anchor": 0.08, "analyst": None, "signal": None, "combined": 0.08, "pieces": 0},
+                                  "pullback", None, "USD")
+    ledger.record(p, [stock])
+    build(end="2026-01-14", price_root=store, holdings_path="config/holdings.example.toml", watchlist=WATCH, out_dir=tmp_path / "out",
+          goals_path="config/goals.example.toml")
+    rows = ledger.read(p)
+    assert rows[0] == stock and {r["kind"] for r in rows[1:]} == {"goal_1y", "goal_5y", "risk_21d"}
+
+
+def test_holdings_rows_carry_the_value_at_the_close(tmp_path):
+    store = tmp_path / "prices"
+    fill_store(store)
+    out = tmp_path / "out"
+    build(end="2026-01-14", price_root=store, holdings_path="config/holdings.example.toml", watchlist=WATCH, out_dir=out)
+    d = json.loads((out / "desk.json").read_text(encoding="utf-8"))
+    rows = d["impact"]["holdings"]
+    assert all("value_now" in r for r in rows)
+    assert abs(sum(r["value_now"] for r in rows) + d["portfolio"]["cash"] - d["portfolio"]["value"]) < 1e-6
+
+
+def test_weekly_runs_the_refresh_in_order_and_stamps_it(tmp_path):
+    from nordic_desk.build import weekly
+    calls = []
+    weekly(run=lambda argv: calls.append(argv), out_dir=tmp_path, today="2026-11-30")
+    assert calls == [["update"], ["build"], ["ideas"], ["plan"], ["watchlists"], ["site"]]  # the desk run order from AGENTS.md
+    assert json.loads((tmp_path / "refreshed.json").read_text())["date"] == "2026-11-30"
+
+
+def test_weekly_keeps_going_and_reports_a_failed_step(tmp_path, capsys):
+    from nordic_desk.build import weekly
+
+    def run(argv):
+        if argv == ["ideas"]:
+            raise RuntimeError("Yahoo down")
+    weekly(run=run, out_dir=tmp_path, today="2026-11-30")
+    assert "ideas failed: Yahoo down" in capsys.readouterr().out
+    assert json.loads((tmp_path / "refreshed.json").read_text())["failed"] == ["ideas"]
+
+
+def test_card_tickers_lists_searched_cards_and_tolerates_no_file(tmp_path):
+    from nordic_desk.build import card_tickers
+    assert card_tickers(tmp_path / "cards.json") == []
+    (tmp_path / "cards.json").write_text(json.dumps({"cards": {"NOKIA.HE": {}, "ASML": {}}}), encoding="utf-8")
+    assert card_tickers(tmp_path / "cards.json") == ["NOKIA.HE", "ASML"]

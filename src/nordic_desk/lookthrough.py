@@ -130,8 +130,10 @@ def top_companies(lt: dict, n: int = 5) -> dict:
             "source": "Yahoo Finance fund top holdings"}
 
 
-def portfolio_lookthrough(holdings_path, instruments_path, get_fund: Callable[[str], dict | None], n: int = 5) -> dict:
+def portfolio_lookthrough(holdings_path, instruments_path, get_fund: Callable[[str], dict | None], n: int = 5,
+                          sector_of: Callable[[str], str | None] | None = None) -> dict:
     from .config import load_holdings, load_instruments
+    from .exposure import concentration
 
     h = load_holdings(holdings_path)
     values: dict[str, float] = {}
@@ -139,13 +141,25 @@ def portfolio_lookthrough(holdings_path, instruments_path, get_fund: Callable[[s
         if p.ticker:
             values[p.ticker] = values.get(p.ticker, 0.0) + p.value_eur
     cash = h.cash_eur + sum(p.value_eur for p in h.positions if not p.ticker)  # as the risk numbers count them
-    stand_in = {i.ticker: i.holdings_from for i in load_instruments(instruments_path).values() if i.holdings_from}
+    insts = load_instruments(instruments_path)
+    stand_in = {i.ticker: i.holdings_from for i in insts.values() if i.holdings_from}
     lt = look_through(values, cash, resolve_funds(list(values), get_fund, stand_in))
     for p in h.positions:  # a direct holding no fund names: use the report's name rather than the bare ticker
         c = lt["companies"].get(company_key(p.ticker)) if p.ticker else None
         if c and c["name"] == p.ticker:
             c["name"] = p.name
-    return top_companies(lt, n)
+    tech = {company_key(i.ticker) for i in insts.values() if i.tech}  # as the instruments file flags them
+    sectors = {}
+    for k in lt["companies"]:
+        sec = "Technology" if k in tech else (sector_of(k) if sector_of else None)
+        if sec:
+            sectors[k] = sec
+    conc = concentration(lt, sectors)
+    block = top_companies(lt, n)
+    block["spread"] = {"effective_n": conc["effective_n"], "top3": conc["top3"],
+                       "tech": conc["sectors"].get("Technology", 0.0),
+                       "sector_known": conc["covered"] - conc["sectors"].get("Unknown", 0.0)}
+    return block
 
 
 def format_top(block: dict) -> str:

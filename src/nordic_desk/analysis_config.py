@@ -34,11 +34,21 @@ class GoalTh:
 
 
 @dataclass(frozen=True)
+class AllocTh:
+    risk_aversion: float = 2.5  # delta in Black–Litterman and the target optimiser
+    view_weight: float = 0.5  # share of the way one view moves its stock from the neutral start (0 < x <= 1)
+    cash_rate: float = 0.02  # yearly euro cash rate: puts the market-implied excess returns on the views' total-return level
+    years: int = 3  # daily-return window for the covariance
+    lock_min: float = 0.1  # a stock the owner locks gets at least this share of the new money
+
+
+@dataclass(frozen=True)
 class AnalysisConfig:
     entry: EntryTh
     long: LongTh
     quality: QualitySettings
     goal: GoalTh = GoalTh()
+    allocation: AllocTh = AllocTh()
 
 
 def load(path: str = "config/analysis.toml") -> AnalysisConfig:
@@ -47,4 +57,4 @@ def load(path: str = "config/analysis.toml") -> AnalysisConfig:
     q = d.get("quality", {})
     return AnalysisConfig(EntryTh(**d.get("entry", {})), LongTh(**d.get("long", {})),
                           QualitySettings(**{**q, "must_pass": tuple(q.get("must_pass", ("net_margin_positive",)))}),
-                          GoalTh(**d.get("goal", {})))
+                          GoalTh(**d.get("goal", {})), AllocTh(**d.get("allocation", {})))

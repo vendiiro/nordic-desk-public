@@ -62,7 +62,18 @@
   document.querySelectorAll("[data-h]").forEach(b => b.addEventListener("click", () => setH(b.dataset.h)));
   document.querySelectorAll("[data-r]").forEach(b => b.addEventListener("click", () => { st.range = +b.dataset.r; sync(); draw(); }));
   document.querySelectorAll("[data-s]").forEach(b => b.addEventListener("click", () => { st.style = b.dataset.s; sync(); draw(); }));
-  const pick = document.getElementById("pick"); if (pick) pick.addEventListener("change", () => { location.href = pick.value; });
+  // stock search: a desk page opens at once; any other US stock or ETF is fetched and its page built by the local server
+  const pick = document.getElementById("pick");
+  if (pick && window.stockSearch) {
+    const desk = JSON.parse(document.getElementById("pick-desk").textContent);
+    window.stockSearch(pick, document.getElementById("pick-list"), document.getElementById("pick-status"), desk, t => {
+      const d = desk.find(x => x.ticker === t);
+      if (d) { location.href = d.href; return null; }
+      return fetch(`/api/analysis?t=${encodeURIComponent(t)}`, { headers: { "X-Desk": "1" } })
+        .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error || r.status); return j; }))
+        .then(j => { location.href = j.href; });
+    }, () => D.ticker);
+  }
 
   let geo = null;
   function draw() {

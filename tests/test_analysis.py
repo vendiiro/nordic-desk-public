@@ -199,3 +199,63 @@ def test_verdict_changes_survive_a_rebuild_on_the_same_close():
     assert again["rows"]["EXMPL"]["changed"] is True
     next_day = remember(again, rows("Good entry"), "2026-11-24")
     assert next_day["rows"]["EXMPL"]["changed"] is False
+
+
+def _panel(**kw):
+    base = {"n": 14, "low": 60.0, "median": 80.0, "mean": 78.0, "high": 100.0, "recent": [{"date": "2026-11-10"}]}
+    return {**base, **kw}
+
+
+def _fan(panel, f=STOCK, df=None):
+    from nordic_desk.analysis import fan_payload, last_pe
+    df = ohlc() if df is None else df
+    pl = make(df)
+    return fan_payload("EXMPL", df["close"], df["close"], panel, f, last_pe(pl), "2026-11-20")
+
+
+def test_fan_payload_has_three_horizons_and_the_analyst_target_when_checks_pass():
+    r = _fan(_panel(median=float(ohlc()["close"].iloc[-1]) * 1.1, low=float(ohlc()["close"].iloc[-1]) * 0.8,
+                    high=float(ohlc()["close"].iloc[-1]) * 1.4))
+    assert set(r["fan"]["horizons"]) == {"1", "3", "5"} and r["checks"]["analyst"]["show"] is True
+    assert r["fan"]["horizons"]["1"]["stats"]["above_target"] is not None
+    json.dumps(r, allow_nan=False)
+
+
+def test_fan_payload_hides_a_target_that_fails_its_checks_but_keeps_the_fan():
+    r = _fan(_panel(median=5000.0, low=4000.0, high=6000.0, mean=5000.0))
+    assert r["checks"]["analyst"]["show"] is False and r["fan"]["horizons"]["1"]["stats"]["above_target"] is None
+
+
+def test_fan_payload_is_repeatable_and_none_without_history():
+    from nordic_desk.analysis import fan_payload
+    a, b = _fan(None), _fan(None)
+    assert a["fan"]["horizons"]["1"]["paths"] == b["fan"]["horizons"]["1"]["paths"]
+    assert a["checks"]["analyst"]["reason"] == "no analyst data" and a["source"]["analysts"] is None
+    short = ohlc(n=30)
+    assert fan_payload("X", short["close"], short["close"], None, STOCK, None, "2026-11-20") is None
+
+
+def test_fan_payload_company_checks_only_for_stocks():
+    assert _fan(None)["checks"]["company"]
+    assert _fan(None, f={**STOCK, "quote_type": "ETF"})["checks"]["company"] == []
+
+
+def test_fan_payload_uses_a_second_price_source_on_the_same_day_and_names_it():
+    from nordic_desk.analysis import fan_payload, last_pe
+    df = ohlc()
+    px = float(df["close"].iloc[-1])
+    day = df.index[-1].strftime("%Y-%m-%d")
+    panel = _panel(median=px * 1.1, low=px * 0.8, high=px * 1.4)
+
+    def run(other):
+        pl = make(df)
+        return fan_payload("EXMPL", df["close"], df["close"], panel, STOCK, last_pe(pl), "2026-11-20", other)
+
+    names = lambda r: {c["name"]: c["status"] for c in r["checks"]["analyst"]["checks"]}  # noqa: E731
+    ok = run({"price": px * 1.001, "date": day, "source": "Alpha Vantage GLOBAL_QUOTE"})
+    assert names(ok)["Price matches second source"] == "ok" and ok["source"]["second_price"] == "Alpha Vantage GLOBAL_QUOTE"
+    assert names(run({"price": px * 1.05, "date": day, "source": "x"}))["Price matches second source"] == "warn"
+    assert names(run({"price": px * 1.05, "date": "2099-01-01", "source": "x"}))["Price matches second source"] == "na"   # another day
+    none = run(None)
+    assert names(none)["Price matches second source"] == "na" and none["source"]["second_price"] is None
+    json.dumps(ok, allow_nan=False)

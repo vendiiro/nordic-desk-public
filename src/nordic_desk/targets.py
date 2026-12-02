@@ -40,7 +40,8 @@ def check(rows: list[dict], load_close: Callable[[str], pd.Series]) -> list[dict
         rel = win[1:] / win[0]  # ratios, so a later rescaling of the whole history doesn't matter
         need = target / price
         out.append({"ticker": r["ticker"], "date": r["date"], "implied": need - 1, "actual": float(rel[-1] - 1),
-                    "met_12m": bool(rel[-1] >= need), "met_any": bool((rel >= need).any())})
+                    "met_12m": bool(rel[-1] >= need), "met_any": bool((rel >= need).any()),
+                    "rebuilt": r.get("status") == "rebuilt"})
     return out
 
 
@@ -51,7 +52,14 @@ def rates(checked: list[dict], first_date: str | None) -> dict:
         return {**STUDY, "n_checked": n, "first_check": first}
     return {"overshoot": float(np.mean([c["implied"] - c["actual"] for c in checked])),
             "met_12m": float(np.mean([c["met_12m"] for c in checked])), "met_any": float(np.mean([c["met_any"] for c in checked])),
-            "source": f"own record ({n})", "n_checked": n, "first_check": first}
+            "source": _source(checked), "n_checked": n, "first_check": first}
+
+
+def _source(checked: list[dict]) -> str:
+    nb = sum(1 for c in checked if c.get("rebuilt"))
+    if not nb:
+        return f"own record ({len(checked)})"
+    return f"rebuilt from Yahoo rating history ({nb}) + own record ({len(checked) - nb})"
 
 
 def realistic(upside: float | None, overshoot: float) -> float | None:

@@ -1,9 +1,10 @@
+import json
 import re
 import copy
 
 from nordic_desk.views.aamu import aamu_page
 from nordic_desk.views.core import line_chart, pct
-from nordic_desk.views.huurre import desk_page
+from nordic_desk.views.huurre import CSS as DESK_CSS, desk_page, euro_k_fmt
 from nordic_desk.views.impact import impact_page
 from nordic_desk.views.site import write_site
 
@@ -33,11 +34,6 @@ def test_desk_page(built):
     for r in desk["watchlist"]:
         assert r["ticker"] in html
     assert html.count('<article class="dive" data-panel=') == 3 and html.count('data-panel="AAPL" hidden') + html.count('data-panel="XOM" hidden') == 1
-
-
-def test_missing_facts_say_not_reported(built):
-    desk, _, _ = built
-    assert "not reported" in desk_page(desk)
 
 
 def test_skipped_tickers_named(built):
@@ -288,7 +284,7 @@ def test_desk_lookthrough_block():
                               ("ORCL", "Oracle", 0.03, 0.0), ("AVGO", "Broadcom", 0.02, 0.02))]
     html = lookthrough_block({"lookthrough": {"top": top, "not_broken_down": 0.18, "no_data": ["^OMXH25"],
                                               "source": "Yahoo Finance fund top holdings"}})
-    assert "Largest companies, including funds" in html and html.count("<tr") == 6
+    assert "What you really own" in html and html.count("<tr") == 6
     assert "18% of the portfolio sits in funds outside their published top holdings" in html
     assert "No holdings data: ^OMXH25." in html and "Yahoo Finance" in html
     assert lookthrough_block({"lookthrough": None}) == ""
@@ -296,7 +292,7 @@ def test_desk_lookthrough_block():
 
 def test_desk_page_has_lookthrough(built):
     desk, _, _ = built
-    assert "Largest companies, including funds" in desk_page(desk)
+    assert "What you really own" in desk_page(desk)
 
 
 def test_desk_lookthrough_ticker_once_when_no_name():
@@ -558,3 +554,78 @@ def test_sort_state_sits_on_the_header_cell(built):
     desk, _, _ = built
     html = desk_page(desk)
     assert "closest('th')" in html and "th[aria-sort]" in html
+
+
+def test_site_writes_allocation_page_and_json(built):
+    _, _, out = built
+    site(out)
+    page = (out / "site" / "allocation.html").read_text(encoding="utf-8")
+    d = json.loads((out / "allocation.json").read_text(encoding="utf-8"))
+    assert d["available"] and {r["group"] for r in d["rows"]} == {"held"}
+    assert abs(sum(r["target"] for r in d["rows"]) - 1) < 1e-6
+    assert "<h1>Allocation</h1>" in page
+    home = (out / "site" / "index.html").read_text(encoding="utf-8")
+    assert 'href="allocation.html"' in home
+
+
+def test_cards_page_shows_the_weekly_refresh_date():
+    from nordic_desk.views.cards import cards_page
+    doc = {"meta": {"close": "2026-01-14", "built": "2026-01-15T07:00Z", "refreshed": "2026-01-11"}, "groups": {}, "cards": {}, "errors": {}}
+    assert "refreshed 2026-01-11" in cards_page(doc, today="2026-01-15") and "over a week ago" not in cards_page(doc, today="2026-01-15")
+    assert "over a week ago" in cards_page(doc, today="2026-01-25")
+    doc["meta"].pop("refreshed")
+    assert "no weekly refresh yet" in cards_page(doc, today="2026-01-15")
+
+
+def test_today_next_money_uses_the_model_split_not_the_basket(built):
+    from nordic_desk.views.today import today_page
+    desk, aamu, _ = built
+    alloc = {"available": True, "amounts": [2000], "rows": [
+        {"ticker": "AAA", "buy": {"2000": 0}, "model_buy": {"2000": 1500}},
+        {"ticker": "BBB", "buy": {"2000": 2000}, "model_buy": {"2000": 500}}]}
+    html = today_page(desk, aamu, [], TODAY_V, alloc=alloc, card_default=2000)
+    nm = html[html.index("Next money"):]
+    assert nm.index("AAA") < nm.index("BBB")
+
+
+def _axis_labels(svg):
+    return re.findall(r'<text class="ax" x="\d+" y="[\d.]+" text-anchor="end">([^<]+)</text>', svg)
+
+
+def test_portfolio_strip_axis_labels_are_distinct():
+    vals = [3300 + 1.2 * i for i in range(100)]
+    dates = [f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}" for i in range(100)]
+    labels = _axis_labels(line_chart([(vals, "main")], dates, fmt=euro_k_fmt(vals)))
+    assert len(labels) >= 3 and len(set(labels)) == len(labels)
+    assert euro_k_fmt([20000, 60000])(40000) == "€40k"
+
+
+def test_watchlist_rows_show_sparkline_and_open_hint(built):
+    desk, _, _ = built
+    html = desk_page(desk)
+    table = html.split('<table class="watch">', 1)[1].split("</table>", 1)[0]
+    rows = table.split("<tbody>", 1)[1].split("</tr>")[:-1]
+    assert ">3 months<" in table
+    assert len(rows) == len(desk["watchlist"])
+    assert all('class="spark' in r and 'class="go"' in r for r in rows)
+
+
+def test_missing_facts_show_a_dash_and_one_note(built):
+    desk, _, _ = built
+    html = desk_page(desk)
+    assert "not reported</span>" not in html
+    first = html.split('<article class="dive"', 2)[1]
+    assert first.count("did not report it") == 1
+
+
+def test_desk_columns_keep_their_own_height():
+    assert re.search(r"\.desk \{[^}]*align-items: start", DESK_CSS)
+
+
+def test_cards_and_desk_use_short_names():
+    from nordic_desk.views.cards import cards_page
+    long = "Fundco S&P 500 Information Technology Sector UCITS ETF USD (Acc)"
+    doc = {"meta": {"close": "2026-01-14", "built": "2026-01-15T07:00Z"}, "groups": {"diversify": ["XLV"]},
+           "cards": {"XLV": _card(name=long)}, "errors": {}}
+    html = cards_page(doc)
+    assert "<b>Fundco S&amp;P 500 IT</b>" in html and f'title="{long.replace("&", "&amp;")}"' in html

@@ -69,17 +69,20 @@ button, input { font: inherit; color: inherit; }
 svg { display: block; }
 .container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.nw { white-space: nowrap; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .up { color: var(--color-up); } .down { color: var(--color-down); } .flat { color: var(--color-muted); }
 .sub, .pl, figcaption, .note { color: var(--color-muted); font-size: var(--text-sm); }
 .missing { color: var(--color-muted); }
 .tk { font-family: var(--font-num); font-weight: 600; }
 .bar { border-bottom: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-2); }
-.bar .container { display: flex; align-items: center; gap: var(--space-lg); min-height: 60px; flex-wrap: wrap; }
+.bar .container { display: flex; align-items: center; gap: var(--space-xs) var(--space-lg); min-height: 60px; flex-wrap: wrap; padding-block: var(--space-xs); }
 .mark { font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--text-lg); text-decoration: none; color: var(--color-accent); }
 .bar nav { display: flex; gap: var(--space-2xs); flex-wrap: wrap; }
 .bar nav a { padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-pill); text-decoration: none; color: var(--color-ink-2); min-height: 36px; display: inline-flex; align-items: center; transition: background-color var(--dur-micro) var(--ease-out); }
 .bar nav a:hover, .bar nav a[aria-current] { background: var(--color-paper-3); color: var(--color-ink); }
+@media (max-width: 60rem) { .bar nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; padding-inline-end: 28px; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } .bar nav::-webkit-scrollbar { display: none; } .bar nav a { flex: none; }
+  .bar .container { row-gap: var(--space-2xs); } .clock { gap: var(--space-2xs) var(--space-md); } .clock span:nth-child(2) { display: none; } }
 .clock { margin-inline-start: auto; display: flex; gap: var(--space-lg); font-size: var(--text-sm); color: var(--color-muted); flex-wrap: wrap; }
 .clock b { color: var(--color-ink); font-weight: 500; }
 .table-wrap { overflow-x: auto; }
@@ -127,6 +130,10 @@ th[aria-sort="ascending"] button::after { transform: translateY(1px) rotate(-135
 .foot .container { display: grid; gap: var(--space-2xs); }
 @media (max-width: 60rem) { :root { --gutter: 16px; } .clock { margin-inline-start: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; } }
+.theme { display: inline-flex; margin-inline-start: auto; border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); overflow: hidden; }
+.theme button { border: 0; background: transparent; color: var(--color-ink-2); padding: var(--space-2xs) var(--space-sm); min-height: 36px; cursor: pointer; font-size: var(--text-xs); }
+.theme button[aria-pressed="true"] { background: var(--color-accent); color: var(--color-accent-ink); }
+.theme button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 """
 
 
@@ -215,15 +222,18 @@ def month_ticks(dates: list[str]) -> list[tuple[int, str]]:
     return out
 
 
-def line_chart(series, dates, w=720, h=280, fmt=lambda v: f"{v:.0f}", label="", every=2, base=None) -> str:
-    """series: list of (values, css class[, data-t]). One y axis, 3-5 hairline grid lines."""
+def line_chart(series, dates, w=720, h=280, fmt=lambda v: f"{v:.0f}", label="", every=2, base=None, fit=None, data=False) -> str:
+    """series: list of (values, css class[, data-t]). One y axis, 3-5 hairline grid lines.
+    fit: indexes of the series the y axis is scaled to (default all). data: put the values on each line (data-v) and the frame on the
+    svg (data-geom) so a script can refit the axis when lines are switched."""
     L, R, T, B = 52, 12, 12, 28
-    allv = [v for s in series for v in s[0]]
+    allv = [v for i, s in enumerate(series) if fit is None or i in fit for v in s[0]]
     lo, hi = min(allv), max(allv)
     pad = (hi - lo) * 0.06 or 1
     lo, hi = lo - pad, hi + pad
     n = len(series[0][0])
-    out = [f'<svg class="chart" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}">']
+    geom = f' data-geom="{L},{R},{T},{B},{base if base is not None else ""}"' if data else ""
+    out = [f'<svg class="chart" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}"{geom}>']
     for v in nice_ticks(lo, hi, 5):
         y = scale([v], lo, hi, h - B, T)[0]
         out.append(f'<line class="grid" x1="{L}" x2="{w - R}" y1="{y:.1f}" y2="{y:.1f}"/>'
@@ -239,7 +249,8 @@ def line_chart(series, dates, w=720, h=280, fmt=lambda v: f"{v:.0f}", label="", 
     for s in series:
         vals, c = s[0], s[1]
         t = f' data-t="{esc(s[2])}"' if len(s) > 2 and s[2] else ""
-        out.append(f'<path class="ln {c}"{t} d="{path(xs, scale(vals, lo, hi, h - B, T))}"/>')
+        dv = f' data-v="{",".join(f"{v:.1f}" for v in vals)}"' if data else ""
+        out.append(f'<path class="ln {c}"{t}{dv} d="{path(xs, scale(vals, lo, hi, h - B, T))}"/>')
     out.append("</svg>")
     return "".join(out)
 
@@ -259,8 +270,21 @@ def helsinki(close: str, h: int, m: int) -> str:
 
 def clock(meta: dict) -> str:
     c = meta["close"]
+    fx = f'<span>EUR/USD <b class="num">{meta["eurusd"]:.4f}</b></span>' if meta.get("eurusd") else ""
     return (f'<p class="clock"><span>Prices: US close <b>{day(c, False)}</b>, {helsinki(c, 16, 0)} Helsinki</span>'
-            f'<span>New York opens <b>{helsinki(c, 9, 30)}</b> Helsinki time</span><span>EUR/USD <b class="num">{meta["eurusd"]:.4f}</b></span></p>')
+            f'<span>New York opens <b>{helsinki(c, 9, 30)}</b> Helsinki time</span>{fx}</p>')
+
+
+def masthead(current: str, meta: dict | None = None, root: str = "", guide: str | None = None) -> str:
+    """The one header every page shares: the product name home, the views, and the price clock when the close is known.
+    `root` prefixes the links for pages one folder down (analysis/). `guide` names the Guide panel when it differs from `current`."""
+    from .guide import button, panel
+    links = nav(current).replace('href="', f'href="{root}') if root else nav(current)
+    key = guide or current
+    return (f'<header class="bar"><div class="container"><a class="mark" href="{root}index.html" aria-label="Nordic Desk, home">Nordic Desk</a>'
+            f'<nav aria-label="Views">{links}</nav>{clock(meta) if meta and meta.get("close") else ""}{button(key)}</div></header>{panel(key)}'
+            "<script>(()=>{const a=document.querySelector('.bar nav [aria-current]');"
+            "if(a&&a.parentElement.scrollWidth>a.parentElement.clientWidth)a.parentElement.scrollLeft=a.offsetLeft-a.parentElement.offsetLeft-16})()</script>")
 
 
 def built(stamp: str) -> str:
@@ -280,33 +304,72 @@ def footer(meta: dict, extra: str = "") -> str:
             f'<p>Not investment advice.</p></div></footer>')
 
 
+THEMES = ("huurre", "aamu")
+THEME_HEAD = ("<script>try{var t=localStorage.getItem('desk-theme');"
+              "if(t==='aamu'||t==='huurre')document.documentElement.dataset.theme=t}catch(e){}</script>")
+THEME_JS = """<script>
+(() => {
+  const set = (t) => { document.documentElement.dataset.theme = t; try { localStorage.setItem('desk-theme', t); } catch (e) {} mark(); };
+  const mark = () => { const cur = document.documentElement.dataset.theme || document.documentElement.dataset.look;
+    document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.themeSet === cur ? 'true' : 'false')); };
+  document.querySelectorAll('[data-theme-set]').forEach((b) => b.addEventListener('click', () => set(b.dataset.themeSet)));
+  mark();
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('/sw.js').catch(() => {});
+})();
+</script>"""
+
+
 def page(title: str, desc: str, look: str, critique: str, css: str, body: str, script: str = "") -> str:
+    """One shell for every page. `look` is the default theme; the owner's saved choice overrides it before first paint."""
+    fonts = "&".join(FONTS[t] for t in (look, *[t for t in THEMES if t != look]))
+    overrides = "\n".join(f':root[data-theme="{t}"] {{{TOKENS[t]}\n}}' for t in THEMES)
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" data-look="{look}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(desc)}">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#2f5fa8">
+{THEME_HEAD}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?{FONTS[look]}&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?{fonts}&display=swap">
 <style>
 {STAMPS[look]}
 /* Hallmark · pre-emit critique: {critique} */
 :root {{{SCALE}
 {TOKENS[look]}
 }}
+{overrides}
 {BASE}
 {css}
 </style>
 </head>
 <body>
 {body}
+{THEME_JS}
 {script}
 </body>
 </html>"""
 
 
+def theme_switch() -> str:
+    return ('<div class="theme" role="group" aria-label="Theme">'
+            '<button type="button" data-theme-set="aamu" aria-pressed="false">Aamu</button>'
+            '<button type="button" data-theme-set="huurre" aria-pressed="true">Huurre</button></div>')
+
+
 def nav(current: str) -> str:
-    items = [("desk.html", "Desk"), ("impact.html", "Impact"), ("cards.html", "Ideas"), ("analysis/index.html", "Analysis"), ("forecasts.html", "Forecasts"), ("goal.html", "Goal"), ("aamu.html", "Aamu")]
-    return "".join(f'<a href="{h}"{" aria-current=\"page\"" if n == current else ""}>{n}</a>' for h, n in items)
+    items = [("desk.html", "Desk"), ("impact.html", "Impact"), ("cards.html", "Ideas"), ("analysis/index.html", "Analysis"), ("forecasts.html", "Forecasts"), ("goal.html", "Goal"), ("allocation.html", "Allocation"), ("import.html", "Import")]
+    return "".join(f'<a href="{h}"{" aria-current=\"page\"" if n == current else ""}>{n}</a>' for h, n in items) + theme_switch()
+
+
+def refresh_note(ref: str | None, today: str | None = None) -> tuple[str, str]:
+    """The weekly refresh date for an as-of line, and a warning paragraph when it is more than 8 days old."""
+    import datetime as dt
+    if not ref:
+        return " · no weekly refresh yet (nordic-desk weekly)", ""
+    old = (dt.date.fromisoformat(today or dt.date.today().isoformat()) - dt.date.fromisoformat(ref)).days > 8
+    warn = (f'<p class="warnline">The last weekly refresh was over a week ago ({esc(ref)}): prices, Ideas cards and views may be stale. '
+            'Check that the scheduled task runs, or run nordic-desk weekly.</p>' if old else "")
+    return f" · refreshed {esc(ref)}", warn

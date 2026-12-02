@@ -1,0 +1,51 @@
+# Watchlist types: a filter and a sort over the scored candidates (see docs/superpowers/specs/2026-11-27-weekly-watchlists-design.md).
+# cadence: weekly lists are rebuilt every run; monthly lists once a month. sort: score, corr, vol, expected, added_vol.
+# order: desc (default) or asc. n: how many names. Optional filters: max_corr, region, theme, rotate_theme (the month's theme from your interests).
+# stay: rank slack, a name stays on last period's list until it falls below rank n + stay.
+
+[growth]
+label = "Growth with room"
+cadence = "weekly"
+sort = "score"
+n = 5
+stay = 3
+
+[diversifiers]
+label = "Diversifiers"
+cadence = "weekly"
+sort = "added_vol"   # the change in portfolio volatility if you add one step of money; most negative first
+order = "asc"
+n = 5
+stay = 3
+
+[quiet]
+label = "Quiet quality"
+cadence = "monthly"
+sort = "vol"
+order = "asc"
+n = 5
+stay = 3
+
+[nordic]
+label = "Nordic watch"
+cadence = "monthly"
+sort = "score"
+region = "Nordic"
+n = 4
+stay = 2
+
+[theme]
+label = "Theme of the month"
+cadence = "monthly"
+sort = "score"
+rotate_theme = true
+n = 5
+stay = 2
+
+[tech]
+label = "Tech, over your cap"
+cadence = "weekly"
+sort = "score"
+over_cap = true   # the stocks left out for breaking the technology cap in config/target.toml, shown for comparison, not as new money
+n = 5
+stay = 3

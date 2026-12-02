@@ -182,3 +182,29 @@ def test_yahoo_fund_without_data_returns_empty(monkeypatch):
     assert yf_top_holdings("BONDX", ticker_cls=lambda t: FakeTicker("ETF")) == []
     with pytest.raises(LookupError):
         yf_top_holdings("MSFT", ticker_cls=lambda t: FakeTicker("EQUITY"))
+
+
+def test_portfolio_lookthrough_spread(tmp_path):
+    from nordic_desk.lookthrough import portfolio_lookthrough
+    inst = tmp_path / "inst.toml"
+    inst.write_text('["Microsoft"]\nticker = "MSFT"\ncurrency = "USD"\ntech = true\n\n'
+                    '["Nordnet Suomi Indeksi"]\nticker = "^OMXH25"\ncurrency = "EUR"\nholdings_from = "XLK"\n', encoding="utf-8")
+    xlk = {"ticker": "XLK", "covered": 0.5, "holdings": [{"symbol": "MSFT", "name": "Microsoft", "weight": 0.2},
+                                                       {"symbol": "KO", "name": "Coca-Cola", "weight": 0.3}]}
+    block = portfolio_lookthrough("config/holdings.example.toml", inst, lambda t: xlk if t == "XLK" else None,
+                                  sector_of=lambda k: {"KO": "Consumer Defensive"}.get(k))
+    s = block["spread"]
+    total = 1800 + 1200 + 250
+    shares = [(1800 + 240) / total, 360 / total]  # MSFT, KO
+    assert s["effective_n"] == pytest.approx(1 / sum(x * x for x in shares))
+    assert s["top3"] == pytest.approx(sum(shares))
+    assert s["tech"] == pytest.approx((1800 + 240) / total)  # MSFT is flagged tech in the instruments file
+    assert s["sector_known"] == pytest.approx(sum(shares))
+
+
+def test_portfolio_lookthrough_without_sectors_still_counts_flagged_tech(tmp_path):
+    from nordic_desk.lookthrough import portfolio_lookthrough
+    inst = tmp_path / "inst.toml"
+    inst.write_text('["Microsoft"]\nticker = "MSFT"\ncurrency = "USD"\ntech = true\n', encoding="utf-8")
+    block = portfolio_lookthrough("config/holdings.example.toml", inst, lambda t: None)
+    assert block["spread"]["tech"] == pytest.approx(1800 / 3250)

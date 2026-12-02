@@ -1,6 +1,6 @@
 ---
 name: Nordic Desk
-description: A personal long-term stock research desk in euros; Huurre for desktop research, Aamu for the phone glance.
+description: A personal long-term stock research desk in euros; two themes, Huurre (calm) and Aamu (bold), switchable from the header.
 colors:
   paper: "oklch(98.5% 0.004 240)"
   paper-2: "oklch(96.5% 0.006 240)"
