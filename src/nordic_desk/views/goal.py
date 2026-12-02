@@ -2,7 +2,7 @@
 Static HTML and SVG from out/goal.json (goalrange.build_goal); the browser computes nothing."""
 from __future__ import annotations
 
-from .core import MONTHS, clock, esc, eur, footer, nav, nice_ticks, page, pct, scale
+from .core import MONTHS, esc, eur, footer, masthead, nice_ticks, page, pct, scale
 from .huurre import CSS as DESK_CSS
 
 CSS = DESK_CSS + """
@@ -198,8 +198,7 @@ def _checks(g: dict) -> str:
 
 
 def goal_page(g: dict, meta: dict) -> str:
-    top = (f'<header class="bar"><div class="container"><a class="mark" href="index.html" aria-label="Nordic Desk, home">Nordic Desk</a>'
-           f'<nav aria-label="Views">{nav("Goal")}</nav>{clock(meta)}</div></header>')
+    top = masthead("Goal", meta)
     if not g.get("available"):
         body = f'{top}<main class="container goal"><div class="g-head"><h1>Goal</h1><p>{esc(g.get("why", "No data yet."))}</p></div></main>{footer(meta)}'
         return page("Goal", "Where the portfolio could be in 1-10 years.", "huurre", "P3 H3 E3 S3 R3 V3", CSS, body)

@@ -1,0 +1,26 @@
+# Candidate pools for the weekly watchlists, by theme. A starting list to edit: not recommendations.
+# Theme names are what you weight in config/interests.local.toml. Suffix decides region: none = US, .HE/.ST/.CO/.OL = Nordic.
+# tech = true counts the theme's stocks in the technology share (the cap in config/target.toml).
+
+[ai-chips]
+tech = true
+tickers = ["NVDA", "AVGO", "AMD", "TSM", "ASML", "ANET"]
+
+[software]
+tech = true
+tickers = ["MSFT", "NOW", "CRWD", "PLTR", "ORCL"]
+
+[healthcare]
+tickers = ["LLY", "JNJ", "ABBV", "UNH", "XLV"]
+
+[defensives]
+tickers = ["PG", "KO", "PEP", "COST", "XLP"]
+
+[energy]
+tickers = ["XOM", "CVX", "XLE"]
+
+[financials]
+tickers = ["JPM", "V", "XLF"]
+
+[nordic]
+tickers = ["SAMPO.HE", "KNEBV.HE", "NOKIA.HE", "UPM.HE"]

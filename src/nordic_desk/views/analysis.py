@@ -4,12 +4,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .core import cls, esc, nav, page, pct
+from ..names import short_name
+from .core import cls, esc, masthead, page, pct
+from . import fan
+from .stocksearch import CSS as SS_CSS, script as ss_script, search_box
 
-GROUP_LABEL = {"held": "Holdings", "watch": "Watchlist", "idea": "Ideas"}
+GROUP_LABEL = {"held": "Holdings", "watch": "Watchlist", "idea": "Ideas", "search": "Searched"}
 FINE = "Fixed rules on the readings above, not AI. A timing aid for a stock you already want, not a prediction."
-CHIPS = [("sma50", "50-day average", "s2"), ("sma200", "200-day average", "s1"), ("bb", "Bollinger Bands", "s3"),
-         ("h52", "52-week high", "s4"), ("rsi", "RSI", "s1"), ("macd", "MACD", "s2"), ("dd", "Drawdown", "dn"), ("pe", "P/E history", "s1")]
+CHIPS = [("sma50", "50-day", "s2"), ("sma200", "200-day", "s1"), ("bb", "Bollinger", "s3"),
+         ("h52", "52-week high", "s4"), ("rsi", "RSI", "s1"), ("macd", "MACD", "s2"), ("dd", "Drawdown", "dn"), ("pe", "P/E", "s1")]
+CHIP_TITLE = {"sma50": "50-day average", "sma200": "200-day average", "bb": "Bollinger Bands", "pe": "P/E history"}
 SCRIPT = Path(__file__).with_name("analysis.js")
 INFO = ('<svg class="i" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7"/>'
         '<path d="M8 7.2v4.3M8 4.6v.1"/></svg>')
@@ -23,13 +27,13 @@ CSS = """
 .an-head .px span { font-size: var(--text-sm); margin-inline-start: var(--space-xs); }
 .an-head .ctl { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--space-sm); align-items: center; }
 .an-head .ctl .hold { display: flex; gap: var(--space-xs); align-items: center; }
-.pick { display: flex; gap: var(--space-xs); align-items: center; font-size: var(--text-sm); color: var(--color-muted); min-width: 0; flex: 0 1 22rem; }
-.pick select { width: 100%; min-width: 0; text-overflow: ellipsis; font: inherit; color: var(--color-ink); background: var(--color-paper); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); min-height: 36px; padding: 0 var(--space-xs); }
+.pick { display: grid; gap: 2px; min-width: 0; flex: 1 1 24rem; max-width: 34rem; }
+.pick .ss { width: 100%; }
 .seg { display: inline-flex; border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); overflow: hidden; }
 .seg button { border: 0; background: var(--color-paper); padding: 0 var(--space-sm); min-height: 36px; font-size: var(--text-sm); cursor: pointer; }
 .seg button + button { border-inline-start: var(--rule-hair) solid var(--color-rule-2); }
 .seg button[aria-pressed="true"] { background: var(--color-accent); color: var(--color-accent-ink); }
-.an-grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: var(--space-lg); align-items: start; }
+.an-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
 .an-grid > *, .an-head > * { min-width: 0; }
 .toolbar { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); align-items: center; margin-bottom: var(--space-sm); }
 .toolbar .chips { margin: 0; gap: var(--space-2xs); }
@@ -62,7 +66,12 @@ CSS = """
 .rows { display: grid; grid-template-columns: auto 1fr; gap: 1px var(--space-sm); margin: 0; }
 .rows dt { color: var(--color-muted); } .rows dd { margin: 0; text-align: end; }
 .rail { display: grid; gap: var(--space-sm); }
-.rail > div { display: grid; gap: var(--space-sm); }
+.rail > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-sm); align-items: start; }
+.rail > div > .verdict { grid-row: span 3; }
+.rail > div > :only-child { grid-column: 1 / -1; }
+.verdict { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: 0 var(--space-xl); align-items: start; }
+.verdict .vw ul { margin-top: 0; columns: 2; column-gap: var(--space-lg); display: block; }
+.verdict .vw li { break-inside: avoid; margin-bottom: 2px; }
 .verdict, .box, .exp { border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-sm) var(--space-md); background: var(--color-paper); }
 .verdict { border-color: var(--color-rule-2); }
 .lab { font-size: var(--text-sm); color: var(--color-muted); display: flex; justify-content: space-between; gap: var(--space-xs); }
@@ -72,9 +81,31 @@ CSS = """
 .verdict li b { font-family: var(--font-num); }
 .verdict .fine { font-size: 0.75rem; color: var(--color-muted); margin-top: var(--space-xs); }
 .track { border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-sm) var(--space-md); background: var(--color-paper-2); font-size: var(--text-sm); display: grid; gap: var(--space-2xs); }
+.analysts { margin-block: var(--space-xl); display: grid; gap: var(--space-sm); }
+.an-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-md); }
+.an-top h2 { margin: 0; }
+.an-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
+@media (min-width: 900px) { .an-cols { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } }
+.an-card { border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-sm) var(--space-md); display: grid; gap: var(--space-xs); align-content: start; min-width: 0; }
+.an-card h3 { margin: 0; font-size: var(--text-sm); }
+.split { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; background: var(--color-paper-3); }
+.seg-bull { background: var(--color-up); } .seg-neutral { background: var(--color-rule-2); } .seg-bear { background: var(--color-down); }
+.sd.bull { color: var(--color-up); } .sd.bear { color: var(--color-down); } .sd { font-weight: 500; white-space: nowrap; }
+.trg { position: relative; height: 22px; margin-block: var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-rule-2); }
+.trg .band { position: absolute; top: 8px; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--color-accent) 25%, var(--color-paper)); }
+.trg .mk { position: absolute; top: 2px; width: 2px; height: 18px; transform: translateX(-1px); }
+.trg .med { background: var(--color-accent); } .trg .px { background: var(--color-ink); }
+.trg-n { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: var(--space-2xs) var(--space-sm); margin: 0; font-size: var(--text-sm); }
+.trg-n dt { color: var(--color-muted); font-size: 0.75rem; } .trg-n dd { margin: 0; }
+.acts { width: 100%; font-size: var(--text-sm); } .acts th, .acts td { padding: 4px 6px; text-align: start; } .acts .r { text-align: end; }
+.an-key { margin: 0; font-size: 0.75rem; color: var(--color-muted); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); }
+.an-key .lk { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.an-key .lk.med { background: var(--color-accent); } .an-key .lk.px { background: var(--color-ink); } .an-key .lk.band { background: color-mix(in oklab, var(--color-accent) 25%, var(--color-paper)); }
+@media (max-width: 600px) { .acts th:first-child, .acts td:first-child { display: none; } .acts .fr { display: none; } }
+.acts tbody th { font-weight: 500; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .box { cursor: help; transition: border-color var(--dur-micro) var(--ease-out); }
 .box:hover, .box:focus-visible { border-color: var(--color-accent); }
-.box .v { font-family: var(--font-num); font-size: var(--text-lg); margin: var(--space-2xs) 0 2px; }
+.box .v { font-family: var(--font-num); font-size: var(--text-lg); margin: var(--space-2xs) 0 2px; white-space: nowrap; }
 .box p { font-size: var(--text-sm); color: var(--color-ink-2); }
 .i { flex: none; fill: none; stroke: var(--color-muted); stroke-width: 1.4; stroke-linecap: round; }
 .box:hover .i, .box:focus-visible .i { stroke: var(--color-accent); }
@@ -82,12 +113,22 @@ CSS = """
 .an-index ul { list-style: none; padding: 0; margin: var(--space-xs) 0 0; display: grid; gap: var(--space-2xs); grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
 .an-index a { display: flex; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); text-decoration: none; min-height: 44px; align-items: center; }
 .an-index a:hover { background: var(--color-paper-2); }
+.an-index .pn { display: grid; min-width: 0; flex: 1 1 auto; }
+.an-index .pn b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-index .pn .tk { font-size: var(--text-xs); color: var(--color-muted); font-family: var(--font-num); }
+.an-index .pv { display: grid; justify-items: end; gap: 2px; flex: none; font-size: var(--text-sm); }
+.an-index .pv small { color: var(--color-muted); font-size: 0.7rem; }
+.an-index li a { justify-content: space-between; padding-block: var(--space-xs); }
 .strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-sm); margin-top: var(--space-md); }
 .exp .v { font-size: var(--text-xl); }
 .exp .rows { font-size: var(--text-sm); margin-block: var(--space-2xs); }
-@media (min-width: 1101px) { .rail { position: sticky; top: var(--space-md); } }
-@media (max-width: 1100px) { .an-grid { grid-template-columns: 1fr; } .rail { order: -1; } .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .rail > div, .verdict { grid-template-columns: minmax(0, 1fr); } .rail > div > .verdict { grid-row: auto; } .verdict .vw ul { columns: 1; } .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .box .v { white-space: normal; } }
 """
+
+
+def _chip_title(k: str) -> str:
+    t = CHIP_TITLE.get(k)
+    return f' title="{t}" aria-label="{t}"' if t else ""
 
 
 def _slug(t: str) -> str:
@@ -95,29 +136,26 @@ def _slug(t: str) -> str:
     return slug(t)
 
 
-def _bar() -> str:
-    return (f'<header class="bar"><div class="container"><a class="mark" href="../index.html" aria-label="Huurre, home">Huurre</a>'
-            f'<nav aria-label="Views">{nav("Analysis").replace(chr(34) + chr(34), "").replace("href=" + chr(34), "href=" + chr(34) + "../")}</nav></div></header>')
+def _bar(close: str | None = None) -> str:
+    return masthead("Analysis", {"close": close}, root="../")
 
 
 def _picker(subs, current: str) -> str:
-    out = []
-    for g, label in GROUP_LABEL.items():
-        opts = "".join(f'<option value="{esc(_slug(s.ticker))}.html"{" selected" if s.ticker == current else ""}>{esc(s.name)} ({esc(s.ticker)})</option>'
-                       for s in subs if s.groups and s.groups[0] == g)
-        if opts:
-            out.append(f'<optgroup label="{label}">{opts}</optgroup>')
-    return f'<label class="pick">Stock <select id="pick">{"".join(out)}</select></label>'
+    """Search box over the desk's own pages plus any US stock or ETF (built on demand by the local server)."""
+    desk = [{"ticker": s.ticker, "name": s.name, "groups": list(s.groups), "href": f"{_slug(s.ticker)}.html"} for s in subs]
+    data = json.dumps(desk, ensure_ascii=False).replace("</", "<\\/")
+    return (f'<div class="pick">{search_box("pick", "Stock: yours or any US stock or ETF")}</div>'
+            f'<script type="application/json" id="pick-desk">{data}</script>')
 
 
 def _verdict(v: dict | None, label: str, kind: str = "fund") -> str:
     if v is None:
         why = ("Company data has not been fetched yet; run nordic-desk update." if kind == "unknown"
                else "Funds and indices have no P/E or company quality, so there is no long-haul valuation verdict.")
-        return f'<div class="verdict"><div class="lab">{label}</div><div class="big neu">No verdict</div><p>{why}</p></div>'
+        return f'<div class="verdict"><div class="vh"><div class="lab">{label}</div><div class="big neu">No verdict</div></div><div class="vw"><p>{why}</p></div></div>'
     why = "".join(f"<li><b>{esc(s)}</b><span>{esc(t)}</span></li>" for s, t in v["why"])
-    return (f'<div class="verdict"><div class="lab">{label}</div><div class="big {v["cls"]}">{esc(v["v"])}</div>'
-            f'<p>{esc(v["line"])}.</p><ul>{why}</ul><p class="fine">{FINE}</p></div>')
+    return (f'<div class="verdict"><div class="vh"><div class="lab">{label}</div><div class="big {v["cls"]}">{esc(v["v"])}</div>'
+            f'<p>{esc(v["line"])}.</p></div><div class="vw"><ul>{why}</ul><p class="fine">{FINE}</p></div></div>')
 
 
 def _track(t: dict | None) -> str:
@@ -151,18 +189,66 @@ def _boxes(boxes: list[dict]) -> str:
                    f'<div class="v">{esc(b["value"])}</div><p>{esc(b["text"])}</p></div>' for b in boxes)
 
 
-def analysis_page(p: dict, picker: list) -> str:
+SIDE = {"bull": "Bullish", "neutral": "Neutral", "bear": "Bearish"}
+
+
+def _analysts(a: dict | None, currency: str | None) -> str:
+    """Analysts panel: the year's grade split, target range against the price, recent actions and the 90-day direction."""
+    if not a:
+        return ""
+    cur = esc(currency or "")
+    money = lambda x: "–" if x is None else f"{x:,.2f}"
+    tot = a["bull"] + a["neutral"] + a["bear"]
+    split = "".join(f'<span class="seg-{k}" style="flex:{a[k]}"></span>' for k in ("bull", "neutral", "bear") if a[k]) if tot else ""
+    words = " · ".join(f'<span class="sd {k}">{SIDE[k]} {a[k]}</span>' for k in ("bull", "neutral", "bear"))
+    rng = ""
+    if a["n"] and a["low"] is not None and a["high"] is not None and a["price"]:
+        lo, hi = min(a["low"], a["price"]), max(a["high"], a["price"])
+        at = lambda x: 0 if hi == lo else round((x - lo) / (hi - lo) * 100, 1)
+        rng = (f'<div class="trg" role="img" aria-label="Targets from {money(a["low"])} to {money(a["high"])}, median {money(a["median"])}, price {money(a["price"])}">'
+               f'<span class="band" style="left:{at(a["low"])}%;right:{100 - at(a["high"])}%"></span>'
+               f'<span class="mk med" style="left:{at(a["median"])}%"></span><span class="mk px" style="left:{at(a["price"])}%"></span></div>'
+               f'<p class="an-key"><span class="lk med"></span>median target <span class="lk px"></span>price now <span class="lk band"></span>low to high</p>'
+               f'<dl class="trg-n"><div><dt>Low</dt><dd class="num">{money(a["low"])}</dd></div>'
+               f'<div><dt>Median target</dt><dd class="num">{money(a["median"])}</dd></div>'
+               f'<div><dt>Mean</dt><dd class="num">{money(a["mean"])}</dd></div>'
+               f'<div><dt>High</dt><dd class="num">{money(a["high"])}</dd></div>'
+               f'<div><dt>Price now</dt><dd class="num">{money(a["price"])}</dd></div></dl>')
+    rows = "".join(
+        f'<tr><td class="num">{esc(r["date"])}</td><th scope="row">{esc(r["firm"])}</th>'
+        f'<td><span class="sd {r["side"] or ""}">{SIDE.get(r["side"], "–")}</span></td>'
+        f'<td class="num r">{money(r["target"]) if r["target"] else "–"}'
+        + (f'<span class="fr"> from {money(r["prior"])}</span>' if r["target"] and r["prior"] and r["prior"] != r["target"] else "") + "</td>"
+        f'<td class="num r {cls(r["upside"] or 0)}">{pct(r["upside"], 0) if r["upside"] is not None else "–"}</td></tr>'
+        for r in a["recent"])
+    t = a["trend"]
+    trend = (f'Last {t["days"]} days: {t["raises"]} raised, {t["cuts"]} cut the target; '
+             f'{t["upgrades"]} upgraded, {t["downgrades"]} downgraded the rating.')
+    return f"""<section class="analysts" id="analysts" aria-labelledby="an-h">
+  <div class="an-top"><h2 id="an-h">Analysts</h2><p class="sub">{a["n"]} firms with a target in the last year · {cur}</p></div>
+  <div class="an-cols">
+    <div class="an-card"><h3>Ratings</h3><div class="split" aria-hidden="true">{split}</div><p>{words}</p>{rng}</div>
+    <div class="an-card"><h3>Recent actions</h3><div class="table-wrap"><table class="acts"><thead><tr><th scope="col">Date</th><th scope="col">Firm</th>
+      <th scope="col">Rating</th><th scope="col" class="r">Target</th><th scope="col" class="r">vs price</th></tr></thead><tbody>{rows}</tbody></table></div>
+      <p class="sub">{trend}</p></div>
+  </div>
+  <p class="note">From each firm's rating actions in Yahoo Finance's history; firms that did not publish an action in the year are missing. Targets are
+  often missed: see <a href="../forecasts.html">Forecasts</a> for how often they were met after 12 months. Not investment advice.</p>
+</section>"""
+
+
+def analysis_page(p: dict, picker: list, close: str | None = None) -> str:
     c = [x for x in p["c"] if x is not None]
     d1 = c[-1] / c[-2] - 1 if len(c) > 1 else None
     has_pe = p["kind"] == "stock" and not p["pe_reason"]
-    chips = "".join(f'<button type="button" class="chip" data-k="{k}" aria-pressed="false"><span class="sw {sw}" aria-hidden="true"></span>{t}</button>'
+    chips = "".join(f'<button type="button" class="chip" data-k="{k}" aria-pressed="false"{_chip_title(k)}><span class="sw {sw}" aria-hidden="true"></span>{t}</button>'
                     for k, t, sw in CHIPS if k != "pe" or has_pe)
     ranges = "".join(f'<button type="button" data-r="{n}" aria-pressed="false">{t}</button>' for n, t in ((21, "1M"), (126, "6M"), (252, "1Y"), (1260, "5Y")))
     style = '<button type="button" data-s="line" aria-pressed="false">Line</button>' + (
         '<button type="button" data-s="candle" aria-pressed="false">Candles</button>' if p["has_ohlc"] else "")
     note = f'<p class="sub">{esc(p["note"])}</p>' if p["note"] else ""
     data = json.dumps(p, allow_nan=False, ensure_ascii=False).replace("</", "<\\/")
-    body = f"""{_bar()}
+    body = f"""{_bar(close)}
 <main class="container an">
 <div class="an-head">
   <div><h1>{esc(p["name"])}<span class="tk">{esc(p["ticker"])}</span></h1>{note}</div>
@@ -171,6 +257,10 @@ def analysis_page(p: dict, picker: list) -> str:
   <div class="hold"><span class="sub">Holding for</span><div class="seg" role="group" aria-label="Holding period"><button type="button" data-h="entry" aria-pressed="true">6–12 months</button><button type="button" data-h="long" aria-pressed="false">Long haul (years)</button></div></div></div>
 </div>
 <div class="an-grid">
+  <aside class="rail" aria-label="Verdict and expected return">
+    <div data-h-panel="entry">{_verdict(p["today"]["entry"], "Entry for 6–12 months")}{_expected(p.get("expected"))}{_track(p.get("track"))}</div>
+    <div data-h-panel="long" hidden>{_verdict(p["today"]["long"], "Long-haul value", p["kind"])}{_expected(p.get("expected"))}</div>
+  </aside>
   <section aria-label="Chart">
     <div class="toolbar"><div class="chips" role="group" aria-label="Indicators">{chips}</div>
       <div class="segs"><div class="seg" role="group" aria-label="Range">{ranges}</div><div class="seg" role="group" aria-label="Chart style">{style}</div></div></div>
@@ -178,19 +268,19 @@ def analysis_page(p: dict, picker: list) -> str:
     <div class="strip" data-h-panel="entry">{_boxes(p["boxes"]["entry"])}</div>
     <div class="strip" data-h-panel="long" hidden>{_boxes(p["boxes"]["long"])}</div>
   </section>
-  <aside class="rail" aria-label="Verdict and expected return">
-    <div data-h-panel="entry">{_verdict(p["today"]["entry"], "Entry for 6–12 months")}{_expected(p.get("expected"))}{_track(p.get("track"))}</div>
-    <div data-h-panel="long" hidden>{_verdict(p["today"]["long"], "Long-haul value", p["kind"])}{_expected(p.get("expected"))}</div>
-  </aside>
 </div>
+{fan.fan_section(p)}
+{fan.consensus_section(p)}
+{_analysts(p.get("analysts"), p["currency"])}
 </main>
 <div class="pop" id="pop" role="tooltip" hidden></div>
 <footer class="foot"><div class="container"><p>Prices and company data from Yahoo Finance. Indicators, P/E history and verdicts are computed from daily prices and
 annual earnings; earnings count from 90 days after each fiscal year-end. Built {esc(p["built"])}.</p><p>Not investment advice.</p></div></footer>
 <script type="application/json" id="analysis-data">{data}</script>"""
     return page(f"{p['ticker']} analysis", f"Chart, indicators and verdict for {p['name']}.", "huurre",
-                "P3 H3 E3 S3 R3 V3 · weakest: E, hover boxes carry the teaching", CSS, body,
-                f"<script>{SCRIPT.read_text(encoding='utf-8')}</script>")
+                "P3 H3 E3 S3 R3 V3 · weakest: E, hover boxes carry the teaching", CSS + SS_CSS + fan.CSS, body,
+                f"<script>{ss_script()}</script><script>{SCRIPT.read_text(encoding='utf-8')}</script>"
+                f"<script>{fan.SCRIPT.read_text(encoding='utf-8')}</script>")
 
 
 INDEX_CSS = """
@@ -221,12 +311,13 @@ INDEX_CSS = """
 .sc-table tbody tr:hover { background: var(--color-paper-2); }
 .sc-table .nm { max-width: 210px; }
 .nmw { display: flex; align-items: baseline; min-width: 0; }
-.nmw a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.nmw { flex-wrap: wrap; column-gap: var(--space-2xs); }
+.nmw a { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nmw .tk, .nmw .grp { flex: none; }
 .sc-table .nm a { text-decoration: none; font-weight: 500; }
 .sc-table .nm a:hover { text-decoration: underline; }
-.sc-table .nm .tk { font-size: 0.75rem; color: var(--color-muted); margin-inline-start: var(--space-2xs); }
-.grp { font-size: 0.7rem; color: var(--color-muted); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 4px; padding: 0 4px; margin-inline-start: var(--space-2xs); }
+.sc-table .nm .tk { font-size: 0.75rem; color: var(--color-muted); }
+.grp { font-size: 0.7rem; color: var(--color-muted); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 4px; padding: 0 4px; }
 .new { font-size: 0.7rem; color: var(--color-accent); font-weight: 600; margin-inline-start: var(--space-2xs); }
 .cell { display: inline-block; min-width: 58px; padding: 1px 6px; border-radius: 5px; font: 500 0.75rem var(--font-num); text-align: center; }
 .c-pos { background: color-mix(in oklab, var(--color-up) 14%, var(--color-paper)); color: color-mix(in oklab, var(--color-up) 80%, var(--color-ink)); }
@@ -306,8 +397,9 @@ def _screener(rows: list[dict]) -> str:
         body.append(
             f'<tr data-t="{esc(r["ticker"])}" data-g="{r["group"]}" data-v="{r["cls"]}" data-name="{esc(r["name"].lower())}" data-price="{num(r["price"])}" '
             f'data-d1="{num(r["d1"])}" data-expected="{num(r["expected"])}" data-upside="{num(r["upside"])}" data-pos52="{num(r["pos52"])}" {sortv}>'
-            f'<th scope="row" class="nm" title="{esc(r["name"])}"><div class="nmw"><a href="{esc(_slug(r["ticker"]))}.html">{esc(r["name"])}</a><span class="tk">{esc(r["ticker"])}</span>'
-            f'<span class="grp">{r["group"]}</span></div></th>'
+            f'<th scope="row" class="nm" title="{esc(r["name"])}"><div class="nmw"><a href="{esc(_slug(r["ticker"]))}.html">{esc(short_name(r["name"], r["ticker"]))}</a>'
+            + (f'<span class="tk">{esc(r["ticker"])}</span>' if r["name"] != r["ticker"] else "")
+            + f'<span class="grp">{r["group"]}</span></div></th>'
             f'<td class="num r">{r["price"]:,.2f}</td><td class="num r {cls(r["d1"] or 0)}">{pct(r["d1"], 1) if r["d1"] is not None else "–"}</td>'
             f'<td><span class="tag {r["cls"]}" title="{esc(r["line"])}">{esc(r["verdict"])}</span>{"<span class=new>new</span>" if r["changed"] else ""}</td>'
             + "".join(f'<td><span class="cell {c}" tabindex="0" data-tip="{esc(SIGNALS[i])}: {esc(t)}|{esc(x)}">{esc(t)}</span></td>' for i, (c, t, x, _) in enumerate(cells))
@@ -363,15 +455,30 @@ INDEX_JS = """<script>
 </script>"""
 
 
-def analysis_index(picker: list, rows: list[dict] | None = None) -> str:
+def _phone_item(s, r: dict | None) -> str:
+    """One row of the phone list: name, the ticker once, and with screener data the verdict, the day's move and expected 12 m."""
+    name = (f'<b>{esc(short_name(s.name, s.ticker))}</b><span class="tk">{esc(s.ticker)}</span>' if s.name != s.ticker
+            else f'<b class="tk">{esc(s.ticker)}</b>')
+    tip = f' title="{esc(s.name)}"' if s.name != s.ticker else ""
+    if not r:
+        return f'<li><a href="{esc(_slug(s.ticker))}.html"{tip}><span class="pn">{name}</span></a></li>'
+    d1 = f'<span class="num {cls(r["d1"])}">{pct(r["d1"], 1)}</span>' if r.get("d1") is not None else ""
+    ex = f'<span class="num">{pct(r["expected"], 1)} <small>12 m</small></span>' if r.get("expected") is not None else ""
+    return (f'<li><a href="{esc(_slug(s.ticker))}.html"{tip}><span class="pn">{name}</span>'
+            f'<span class="pv"><span class="tag {r["cls"]}">{esc(r["verdict"])}</span>{d1}{ex}</span></a></li>')
+
+
+def analysis_index(picker: list, rows: list[dict] | None = None, close: str | None = None) -> str:
+    by = {r["ticker"]: r for r in rows or []}
     groups = []
     for g, label in GROUP_LABEL.items():
-        items = "".join(f'<li><a href="{esc(_slug(s.ticker))}.html"><span class="tk">{esc(s.ticker)}</span><span>{esc(s.name)}</span></a></li>'
-                        for s in picker if s.groups and s.groups[0] == g)
+        items = "".join(_phone_item(s, by.get(s.ticker)) for s in picker if s.groups and s.groups[0] == g)
         if items:
             groups.append(f'<section><h2>{label}</h2><ul>{items}</ul></section>')
-    phone = f"""<main class="container an-index phone-list"><h1>Analysis</h1><p class="sub">Pick a stock: chart, indicators with explanations, and a rules-based verdict for 6–12 months or the long haul.</p>
+    lead = ("Each stock with its rules-based verdict, last day’s move and expected 12 months. Tap one for the chart and the reasons."
+            if rows else "Pick a stock: chart, indicators with explanations, and a rules-based verdict for 6–12 months or the long haul.")
+    phone = f"""<main class="container an-index phone-list"><h1>Analysis</h1><p class="sub">{lead}</p>
 {"".join(groups)}</main>"""
-    body = f"""{_bar()}{_screener(rows) if rows else ""}{phone if rows else phone.replace(" phone-list", "")}<footer class="foot"><div class="container"><p>Prices from Yahoo Finance; verdicts are fixed rules, not AI.</p><p>Not investment advice.</p></div></footer>"""
+    body = f"""{_bar(close)}{_screener(rows) if rows else ""}{phone if rows else phone.replace(" phone-list", "")}<footer class="foot"><div class="container"><p>Prices from Yahoo Finance; verdicts are fixed rules, not AI.</p><p>Not investment advice.</p></div></footer>"""
     return page("Analysis", "Signal screener for holdings, watchlist and ideas.", "huurre", "P3 H3 E3 S3 R3 V3 · weakest: V, a dense table; colour always paired with words",
                 CSS + INDEX_CSS, body, INDEX_JS if rows else "")

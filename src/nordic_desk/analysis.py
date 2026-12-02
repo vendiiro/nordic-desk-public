@@ -170,6 +170,56 @@ def payload(s: Subject, ohlc: pd.DataFrame, close_fallback: pd.Series, f: dict |
     return out
 
 
+def fan_check_summary(out_dir: Path) -> dict | None:
+    """The backtest numbers from `nordic-desk fan-check` (out/fan_check.json), if it has been run."""
+    import json
+
+    from .fanbacktest import page_summary
+
+    f = Path(out_dir) / "fan_check.json"
+    try:
+        return page_summary(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else None
+    except (ValueError, KeyError):
+        return None
+
+
+def last_pe(pl: dict) -> float | None:
+    """Today's P/E from a page payload (None when the desk could not compute one)."""
+    v = (pl.get("pe") or [None])[-1]
+    return v if isinstance(v, (int, float)) and v == v else None
+
+
+def fan_payload(ticker: str, total_close: pd.Series, price_close: pd.Series, panel: dict | None, f: dict | None,
+                pe: float | None, today: str, other: dict | None = None) -> dict | None:
+    """The stock page's fan: simulated paths from the Bayesian GBM on five years of daily returns, the analysts' target on
+    the same scale when its checks pass, and the checks themselves. None when there is under a quarter of history."""
+    import math
+    from datetime import date
+
+    from . import datachecks, fanpaths
+    from .fanmodels import Prior
+
+    tc = total_close.dropna()
+    lr = np.log(tc).diff().dropna().iloc[-5 * 252:].to_numpy()
+    pc = price_close.dropna()
+    if len(lr) < 63 or pc.empty:
+        return None
+    price, ccy = float(pc.iloc[-1]), (f or {}).get("currency")
+    target = {**{k: panel.get(k) for k in ("low", "median", "mean", "high")}, "currency": ccy} if panel else None
+    last = panel["recent"][0]["date"] if panel and panel.get("recent") else None
+    checked = datachecks.analyst_checks(price, ccy, target, panel["n"] if panel else 0, last, date.fromisoformat(today),
+                                        other_price=(other or {}).get("price"), price_date=pc.index[-1].strftime("%Y-%m-%d"),
+                                        other_date=(other or {}).get("date"))
+    analyst = {k: panel[k] for k in ("low", "median", "high")} if checked["show"] and panel else None
+    prior = Prior(drift=math.log(1 + fanpaths.MARKET_DRIFT), vol=fanpaths.PRIOR_VOL, drift_years=fanpaths.DRIFT_YEARS,
+                  vol_years=fanpaths.VOL_YEARS)
+    company = datachecks.fundamentals_checks(f, pe) if f and kind_of(f) == "stock" else []
+    return {"fan": fanpaths.fan_block(lr, prior, price, analyst, seed=fanpaths.seed_for(ticker, today)),
+            "checks": {"analyst": checked, "company": company},
+            "source": {"prices": "Yahoo Finance, total-return closes", "analysts": "Yahoo Finance rating actions" if panel else None,
+                       "second_price": (other or {}).get("source")}}
+
+
 def index_row(p: dict) -> dict:
     """One screener row for the Analysis front page, read off a stock's page payload (no new maths)."""
     c = [x for x in p["c"] if x is not None]
@@ -219,7 +269,10 @@ def write_analysis(out_dir: Path, watchlist: list[str], holdings_path: str = "co
     from .analysis_config import load
     from .views.analysis import analysis_index, analysis_page
 
+    from . import crosscheck, ratings
+
     price_root, ohlc_root, fund_root = price_root or prices.ROOT, ohlc_root or ohlc.ROOT, fund_root or fundamentals.ROOT
+    ratings_root = Path(ohlc_root).parent / "ratings"
     cards = Path(out_dir) / "cards.json"
     subs = subjects(holdings_path, instruments_path, watchlist, json.loads(cards.read_text(encoding="utf-8")) if cards.exists() else None)
     eurusd = prices.load("EURUSD=X", price_root)
@@ -237,20 +290,65 @@ def write_analysis(out_dir: Path, watchlist: list[str], holdings_path: str = "co
     prev_file = Path(out_dir) / "analysis_index.json"
     prev = json.loads(prev_file.read_text(encoding="utf-8")) if prev_file.exists() else {}
     fc = forecasts or {}
+    check = fan_check_summary(out_dir)
     upside = {x["ticker"]: x["upside"] for x in (fc.get("targets") or {}).get("rows", [])}
+    asked = 0
     for s, f, o, c in ready:
         p = site / f"{slug(s.ticker)}.html"
         pl = payload(s, o, c, f, cfg, fx, built)
+        other = None
+        if asked < crosscheck.LIMIT and kind_of(f) == "stock":  # a second price source for stocks, up to the daily key allowance
+            other, asked = crosscheck.quote(s.ticker, today=built), asked + 1
         per = ((forecasts or {}).get("scorecard") or {}).get("126", {}).get("per_stock", {})
         pl["track"] = track_for(pl["today"]["entry"]["line"], per.get(s.ticker)) if forecasts else None
         pl["expected"] = (fc.get("expected") or {}).get(s.ticker)
-        p.write_text(analysis_page(pl, picker), encoding="utf-8")
+        pl["analysts"] = ratings.panel_for(s.ticker, o["close"] if not o.empty else c, ratings_root)
+        pl.update(fan_payload(s.ticker, c if not c.empty else o["close"], o["close"] if not o.empty else c, pl["analysts"], f,
+                                last_pe(pl), built, other) or {"fan": None})
+        pl["consensus"] = ratings.consensus_for(s.ticker, o["close"] if not o.empty else c, ratings_root)
+        pl["fan_check"] = check
+        p.write_text(analysis_page(pl, picker, close), encoding="utf-8")
         row = index_row(pl)
         row["expected"] = pl["expected"]["combined"] if pl["expected"] and pl["expected"]["pieces"] else None  # anchor alone is not a stock view
         row["upside"] = upside.get(s.ticker)
         rows.append(row)
         written.append(p)
     doc = remember(prev, rows, close)
-    (site / "index.html").write_text(analysis_index(picker, rows), encoding="utf-8")
+    (site / "index.html").write_text(analysis_index(picker, rows, close), encoding="utf-8")
     prev_file.write_text(json.dumps(doc, allow_nan=False), encoding="utf-8")
     return written + [site / "index.html"]
+
+
+def write_one(ticker: str, out_dir: Path, picker: list, price_root: Path | None = None, ohlc_root: Path | None = None,
+              fund_root: Path | None = None, forecasts: dict | None = None, name: str | None = None) -> str:
+    """The analysis page of one searched stock, from the local caches (fetch first), written next to the desk's pages.
+    Returns its file name inside out/site/analysis/."""
+    from datetime import date
+
+    from . import fundamentals, ohlc, prices
+    from .analysis_config import load
+    from .views.analysis import analysis_page
+
+    price_root, ohlc_root, fund_root = price_root or prices.ROOT, ohlc_root or ohlc.ROOT, fund_root or fundamentals.ROOT
+    f = fundamentals.load_fundamentals(ticker, fund_root)
+    o, c = ohlc.load_ohlc(ticker, ohlc_root), prices.load(ticker, price_root)
+    if kind_of(f) == "crypto" or (o.empty and c.empty):
+        raise ValueError("no price history")
+    eurusd = prices.load("EURUSD=X", price_root)
+    fx = {"USD": 1.0, **({"EUR": float(eurusd.iloc[-1])} if not eurusd.empty else {})}
+    s = Subject(ticker, name or (f or {}).get("name") or ticker, ("search",), "")
+    pl = payload(s, o, c, f, load(), fx, date.today().isoformat())
+    pl["track"], pl["expected"] = None, ((forecasts or {}).get("expected") or {}).get(ticker)
+    from . import crosscheck, ratings
+    pl["analysts"] = ratings.panel_for(ticker, o["close"] if not o.empty else c, Path(ohlc_root).parent / "ratings")
+    pl.update(fan_payload(ticker, c if not c.empty else o["close"], o["close"] if not o.empty else c, pl["analysts"], f,
+                            last_pe(pl), date.today().isoformat(), crosscheck.quote(ticker) if kind_of(f) == "stock" else None) or {"fan": None})
+    pl["consensus"] = ratings.consensus_for(ticker, o["close"] if not o.empty else c, Path(ohlc_root).parent / "ratings")
+    pl["fan_check"] = fan_check_summary(out_dir)
+    site = Path(out_dir) / "site" / "analysis"
+    site.mkdir(parents=True, exist_ok=True)
+    out = site / f"{slug(ticker)}.html"
+    spy = prices.load("SPY", price_root)
+    close = None if spy.empty else spy.index[-1].strftime("%Y-%m-%d")  # the US close, for the masthead clock
+    out.write_text(analysis_page(pl, picker if any(x.ticker == ticker for x in picker) else [*picker, s], close), encoding="utf-8")
+    return out.name

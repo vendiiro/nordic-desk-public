@@ -1,0 +1,30 @@
+# checker working files
+.taste-skill/
+shots/
+# the design kit: only the files index.html loads are tracked
+/assets/**
+!/assets/**/
+!/assets/backgrounds/backgrounds.css
+!/assets/backgrounds/backgrounds.js
+!/assets/effects/fx.js
+!/assets/effects/gradient-mesh/effect.js
+!/assets/icons/icon.css
+!/assets/icons/pdf.svg
+!/assets/icons/python.svg
+!/assets/icons/ui-chart-column.svg
+!/assets/icons/ui-file.svg
+!/assets/icons/ui-globe.svg
+!/assets/icons/yahoo.svg
+!/assets/layout/layout.css
+!/assets/layout/layout.js
+!/assets/moments/lib.js
+!/assets/moments/liquid-type/moment.css
+!/assets/moments/liquid-type/moment.js
+!/assets/moments/moments.js
+!/assets/motion/motion.css
+!/assets/motion/motion.js
+!/assets/system.css
+!/assets/system.js
+!/assets/ui/base.css
+!/assets/ui/cards.css
+!/assets/ui/ui.js

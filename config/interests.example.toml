@@ -1,0 +1,14 @@
+# Copy to config/interests.local.toml (git-ignored). Preferences only: no amounts.
+# Theme weight 1-3 (3 = most interested). Theme names match config/themes.toml.
+regions = ["US", "Nordic"]   # empty = any region
+exclude = ["TSLA"]           # never shown
+
+[themes]
+ai-chips = 3
+healthcare = 2
+defensives = 1
+
+[risk]
+max_vol = 0.65    # highest yearly volatility of one stock (0.45 drops every AI and software stock)
+tech_max = 0.5    # technology share of the portfolio after adding one step
+max_corr = 0.85   # highest correlation to the rest of your portfolio

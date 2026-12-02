@@ -1,7 +1,7 @@
 """Huurre Impact: money against risk per holding, what-if scenarios, glossary, record. Ported from the mockup."""
 from __future__ import annotations
 
-from .core import (MONTHS, clock, cls, day, esc, eur, footer, nav, nice_ticks, num, page, path, pct, scale)
+from .core import MONTHS, cls, day, esc, eur, footer, masthead, nice_ticks, num, page, path, pct, scale
 from .huurre import CSS as DESK_CSS
 
 AMOUNTS = (500, 1000, 2500, 5000)
@@ -278,11 +278,10 @@ def impact_page(desk: dict) -> str:
     for x in imp["holdings"] + [s for s in imp["scenarios"] if s["kind"] == "sell"]:
         x["name"] = fix(x["name"])
     body = f"""
-<header class="bar"><div class="container"><a class="mark" href="index.html" aria-label="Huurre, home">Huurre</a>
-<nav aria-label="Views">{nav("Impact")}</nav>{clock(desk["meta"])}</div></header>
+{masthead("Impact", desk["meta"])}
 <main><div class="container lede"><h1>Portfolio impact</h1><p>{lede(imp["holdings"])}</p></div>
 {istrip(B, len(imp["holdings"]) + len(imp["unmodelled"]), imp.get("tech_max", 0.5))}{risk_section(imp["holdings"])}{forecast_section(desk.get("forecast"))}{whatif(imp, B)}{glossary(B, imp["holdings"])}{record(desk.get("record"))}
 </main>
 {footer(desk["meta"], f'<p>Risk window {day(imp["window"]["start"])} to {day(imp["window"]["end"])}; today’s weights held fixed. Positions without a price series and cash count as zero return.</p>')}"""
-    return page("Huurre impact", "Risk of the portfolio and what adding or selling one stock would change.", "huurre",
+    return page("Impact", "Risk of the portfolio and what adding or selling one stock would change.", "huurre",
                 "P3 H3 E3 S3 R3 V2 · weakest: V, many figures; the sentence above each block says what they add up to", CSS, body, JS)

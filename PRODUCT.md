@@ -25,7 +25,7 @@ The desk is built around one owner's real portfolio and euro view, not a generic
 
 - Run order: `update` → `import-report <pdf>` → `build --record <csv>` → `ideas` → `plan` → `site` → `serve` (`--lan` for the phone). Pages are static HTML in `out/site`, served locally.
 - Morning ritual on the phone (Aamu) after the US close (23:00 Helsinki). Research sessions on a desktop browser at about 1280 px and wider.
-- Pages: home (`index.html`, a "today" overview), Aamu, Desk (with Compare), Impact, Ideas (cards, plan, before/after), Analysis (screener and one page per stock), Forecasts.
+- Pages: home (`index.html`, a "today" overview with the portfolio value and key numbers first), Desk (with Compare), Impact, Ideas (cards, plan, before/after), Analysis (screener and one page per stock), Forecasts.
 - Nordnet is the broker; holdings come from its portfolio report PDF and daily-development export.
 
 ## Capabilities and Constraints
@@ -34,11 +34,11 @@ The desk is built around one owner's real portfolio and euro view, not a generic
 - Data: Yahoo Finance (prices, OHLC, fundamentals), GDELT and Yahoo news, Claude API for news briefs (by ticker only, spend cap).
 - Holdings and their values are never sent to outside services and never appear in tracked files, tests, docs, screenshots or commit messages. Real data lives only in git-ignored `config/*.local.*`, `data/`, `out/`.
 - Crypto positions (`CBUT.DE`, `ETH-EUR`) are a test position and are left out of the risk models.
-- Terminology: Aamu (morning view), Huurre (desk look and the Desk / Impact / Compare tabs), verdict, signal, scorecard, lump vs spread, expected return.
+- Terminology: Aamu and Huurre (the two themes of the whole site, picked with the switch in the header and remembered in the browser; Aamu is the bold, square-cornered look, Huurre the calm one), verdict, signal, scorecard, lump vs spread, expected return.
 
 ## Brand Commitments
 
-- Name: Nordic Desk. Finnish names stay as names: Aamu, Huurre.
+- Name: Nordic Desk, the only product name on pages. Aamu and Huurre are theme names only, never page names.
 - Voice: a plain, sober analyst. Short English sentences, sentence-case labels, a proper minus sign, Helsinki times. Sources named, uncertainty stated. A term is explained once (hover), not repeatedly.
 - Never promise wording ("will return"). Every page says where its numbers come from and that it is not investment advice.
 

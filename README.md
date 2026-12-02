@@ -27,6 +27,7 @@ uv run nordic-desk update      # price history and company facts (Yahoo)
 uv run nordic-desk build       # needs config/holdings.local.toml (see config/holdings.example.toml)
 uv run nordic-desk site        # pages in out/site
 uv run nordic-desk serve       # http://127.0.0.1:8765
+uv run nordic-desk open        # app window: starts the server if needed (or double-click `Nordic Desk.cmd` on Windows)
 uv run pytest -q
 ```
 

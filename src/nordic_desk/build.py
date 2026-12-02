@@ -18,7 +18,7 @@ from .forecast import portfolio_forecast
 from .risk import add_scenario, asset_view, portfolio_stats, sell_scenario
 from .stocks import rebased, stock_stats
 
-MARKET, FX = "SPY", "EURUSD=X"
+MARKET, FX, HOME_MARKET = "SPY", "EURUSD=X", "^OMXH25"
 HOLDINGS = "config/holdings.local.toml"
 
 
@@ -26,6 +26,20 @@ def last_full_close(spy: pd.Series, today: pd.Timestamp | None = None) -> str:
     """Latest SPY date before today: a bar dated today may still be the open session."""
     today = (today or pd.Timestamp.now()).normalize()
     return spy.index[spy.index < today][-1].strftime("%Y-%m-%d")
+
+
+def market_close(root: Path = prices.ROOT, today: pd.Timestamp | None = None) -> str:
+    """The desk's latest full day: the newest date before today on which SPY or the Helsinki index traded, so a US
+    holiday (Thanksgiving) does not hold the whole desk a day back while the Nordic stocks have a new close."""
+    days = pd.DatetimeIndex([]).union(prices.load(MARKET, root).index)
+    days = days.union(prices.load(HOME_MARKET, root).index)
+    return last_full_close(pd.Series(0.0, index=days), today)
+
+
+def card_tickers(path: str | Path = "out/cards.json") -> list[str]:
+    """Tickers of the searched candidate cards (`nordic-desk card`); empty when there are none."""
+    f = Path(path)
+    return list(json.loads(f.read_text(encoding="utf-8")).get("cards", {})) if f.exists() else []
 
 
 def _clean(x):
@@ -56,7 +70,7 @@ def build(end: str | None = None, record: str | None = None, price_root: Path = 
 
     load = lambda t: prices.load(t, root=price_root)
     spy_usd, eurusd = load(MARKET), load(FX)
-    end = end or last_full_close(spy_usd)
+    end = end or market_close(price_root)
     cut = lambda s: s[s.index <= pd.Timestamp(end)]
     spy_usd, eurusd = cut(spy_usd), cut(eurusd)
     fx_now = float(eurusd.iloc[-1])
@@ -123,7 +137,7 @@ def build(end: str | None = None, record: str | None = None, price_root: Path = 
     hold_rows = []
     for t in values:
         v = asset_view(panel, t, base)
-        hold_rows.append({"name": names[t], "ticker": t, "note": note.get(t, ""), "value": values[t],
+        hold_rows.append({"name": names[t], "ticker": t, "note": note.get(t, ""), "value": values[t], "value_now": revalued[t],
                           "weight": base.weights[t], "risk": base.risk_share[t], "tech": t in tech,
                           **{k: v[k] for k in ("vol", "corr", "down", "ret")}})
     hold_rows.sort(key=lambda r: -r["risk"])
@@ -168,10 +182,13 @@ def build(end: str | None = None, record: str | None = None, price_root: Path = 
     from .forecast import EXCLUDE
     model_t = [t for t in values if t not in EXCLUDE]
     long_panel = eur_panel({t: series[t] for t in model_t}, {t: ccy[t] for t in model_t}, eurusd, end, n_returns=None) if model_t else None
+    from . import fundamentals
     from .lookthrough import fund_holdings, portfolio_lookthrough
     get_fund = get_fund or (lambda t: fund_holdings(t, cache_dir=Path(price_root).parent / "funds"))  # data/funds next to the prices
+    fund_root = Path(price_root).parent / "fundamentals"
+    sector_of = lambda k: (fundamentals.load_fundamentals(k, fund_root) or {}).get("sector")  # none cached: not counted as a sector
     desk = {"meta": meta, "watchlist": rows, "detail": detail, "compare": compare, "portfolio": portfolio,
-            "lookthrough": portfolio_lookthrough(holdings_path, instruments_path, get_fund),
+            "lookthrough": portfolio_lookthrough(holdings_path, instruments_path, get_fund, sector_of=sector_of),
             "impact": impact, "record": rec, "forecast": portfolio_forecast(long_panel, revalued, cash, cache_path=Path(price_root).parent / "forecast_cache.json") if model_t else None}
 
     # ---- goal: 1-10-year range, back-test and forecast ledger (out/goal.json) ----
@@ -192,7 +209,7 @@ def build(end: str | None = None, record: str | None = None, price_root: Path = 
 
     goal = (build_goal(long_panel, revalued, cash, end, goals, gcfg.drift, gcfg.n_paths, gcfg.block, desk["forecast"],
                        Path(price_root).parent / "ledger" / "forecasts.jsonl", anchor(to_eur(spy_usd, eurusd, "USD")), score_panel,
-                       record=end == last_full_close(load(MARKET)))
+                       record=end == market_close(price_root))
             if model_t else {"available": False, "why": "Only the excluded test positions are held, so there is nothing to model."})
 
     # ---- aamu ----
@@ -229,6 +246,26 @@ def desk_staleness(out_dir: Path = Path("out"), price_root: Path = prices.ROOT) 
     return (built, newest) if built < newest else None
 
 
+WEEKLY = (["update"], ["build"], ["ideas"], ["plan"], ["watchlists"], ["site"])  # watchlists before site so the pages show them
+
+
+def weekly(run=None, out_dir: Path = Path("out"), today: str | None = None) -> None:
+    """The weekly refresh (Windows Task Scheduler runs `nordic-desk weekly`): prices, Ideas cards, desk, site, in that order.
+    A failing step is reported and the rest still run on the data there is; out/refreshed.json records the date for the pages."""
+    import datetime as dt
+    run = run or main
+    failed = []
+    for argv in WEEKLY:
+        try:
+            run(list(argv))
+        except (Exception, SystemExit) as e:  # noqa: BLE001  one bad step never stops the refresh
+            failed.append(argv[0])
+            print(f"{argv[0]} failed: {e}")
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    Path(out_dir, "refreshed.json").write_text(json.dumps({"date": today or dt.date.today().isoformat(), "failed": failed}), encoding="utf-8")
+    print("weekly refresh done" + (f"; failed: {', '.join(failed)}" if failed else ""))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="nordic-desk")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -254,11 +291,46 @@ def main(argv: list[str] | None = None) -> None:
     br.add_argument("tickers", nargs="+")
     lt = sub.add_parser("lookthrough", help="largest companies in the portfolio with funds looked through")
     lt.add_argument("--holdings", default=HOLDINGS, help=argparse.SUPPRESS)
+    sub.add_parser("universe", help="download the US stock and ETF symbol list (Nasdaq Trader) for the Forecasts search")
+    sub.add_parser("watchlists", help="score the theme pools against your interests and write this week's watchlists (out/watchlists.json)")
+    sub.add_parser("fan-check", help="backtest the stock-page fan: how often the 10-90 %% band held the next 12 months (writes out/fan_check.json)")
+    sub.add_parser("weekly", help="weekly refresh: update, ideas, build and site in order (for Windows Task Scheduler)")
     sv = sub.add_parser("serve", help="serve out/site on 127.0.0.1 with search")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--lan", action="store_true", help="also serve on the home network, behind a one-time key")
+    dm = sub.add_parser("demo", help="build the public demo (invented portfolio, real public prices) in its own folder")
+    dm.add_argument("--dir", default="out/demo-public")
+    op = sub.add_parser("open", help="open Nordic Desk in its own app window, starting the local server if needed")
+    op.add_argument("--port", type=int, default=8765)
     a = ap.parse_args(argv)
 
+    if a.cmd == "open":
+        from .launcher import open_desk
+        try:
+            print(f"Opened {open_desk(a.port)}")
+        except RuntimeError as e:
+            print(e)
+            raise SystemExit(1)
+        return
+    if a.cmd == "demo":
+        from .demo import run_demo
+        try:
+            res = run_demo(Path(a.dir))
+        except ValueError as e:
+            print(e)
+            raise SystemExit(1)
+        print(f"Demo site: {res['site'].resolve()}" + (f" (failed steps: {', '.join(res['failed'])})" if res["failed"] else ""))
+        return
+    if a.cmd == "weekly":
+        weekly()
+        return
+    if a.cmd == "watchlists":
+        from .watchlists import run_watchlists
+        doc = run_watchlists()
+        for k, v in doc["lists"].items():
+            print(f"{v['label']:22} {', '.join(v['tickers']) or '-'}")
+        print(f"{len(doc['dropped'])} dropped (see out/watchlists.json); research aid, not investment advice")
+        return
     if a.cmd == "plan":
         import tomllib
         from .plan import run_plan
@@ -317,6 +389,30 @@ def main(argv: list[str] | None = None) -> None:
         from . import lookthrough as L
         print(L.format_top(L.portfolio_lookthrough(a.holdings, "config/instruments.toml", lambda t: L.fund_holdings(t))))
         return
+    if a.cmd == "universe":
+        from . import universe
+        try:
+            print(f"US symbol list: {universe.update()} symbols saved to {universe.PATH}")
+        except Exception as e:
+            print(f"Could not update the symbol list: {e}")
+            raise SystemExit(1)
+        return
+    if a.cmd == "fan-check":
+        from . import fanbacktest
+        from .forecast import EXCLUDE
+        tickers = load_watchlist() + [t for ts in load_ideas().values() for t in ts] + card_tickers()
+        if Path(HOLDINGS).exists():
+            tickers += [p.ticker for p in load_holdings(HOLDINGS).positions if p.ticker]
+        res = fanbacktest.run([t for t in dict.fromkeys(tickers) if t not in (*EXCLUDE, MARKET, FX)])
+        Path("out").mkdir(exist_ok=True)
+        Path("out/fan_check.json").write_text(json.dumps(res, allow_nan=False), encoding="utf-8")
+        for m, label in (("bayes", "Bayesian GBM"), ("plain", "Plain GBM")):
+            r = res["pooled"][m]
+            if r["n"]:
+                print(f"{label:13} {r['n']} forecasts from {len(res['tickers'])} stocks: 10-90 % band held {r['coverage'] * 100:.0f} % "
+                      f"(80 % is right), fell below {r['below'] * 100:.0f} %, above {r['above'] * 100:.0f} %, pinball {r['pinball']:.4f}")
+        print(res["note"])
+        return
     if a.cmd == "serve":
         from .server import serve
         serve(port=a.port, lan=a.lan)
@@ -350,7 +446,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     if a.cmd == "holdings":
         from .holdings_view import current_weights, render
-        end = a.end or last_full_close(prices.load(MARKET))
+        end = a.end or market_close()
         rows = current_weights(end=end)
         out = Path("out") / "holdings.html"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -362,6 +458,11 @@ def main(argv: list[str] | None = None) -> None:
         tickers = load_watchlist() + [MARKET, FX]
         if Path(HOLDINGS).exists():
             tickers += [p.ticker for p in load_holdings(HOLDINGS).positions if p.ticker]
+        from .allocation import load_basket
+        tickers += list(load_basket())  # stocks in the Allocation basket keep fresh prices too
+        tickers += card_tickers()  # so do searched cards: their prices stopped at the day the card was made
+        from .watchlists import theme_tickers
+        tickers += theme_tickers()  # and the weekly watchlist pools (config/themes.toml)
         for t, s in prices.update(list(dict.fromkeys(tickers)), start=a.start).items():
             print(f"{t:10} {s}")
         bad = {t: s for t, s in prices.update_info(load_watchlist()).items() if s != "ok"}
@@ -369,14 +470,18 @@ def main(argv: list[str] | None = None) -> None:
         from .forecast import EXCLUDE
         from .ohlc import update_ohlc
         ideas = [t for ts in load_ideas().values() for t in ts]
-        if Path("out/cards.json").exists():  # searched cards (nordic-desk card) get analysis pages too
-            ideas += list(json.loads(Path("out/cards.json").read_text(encoding="utf-8")).get("cards", {}))
+        ideas += card_tickers()  # searched cards (nordic-desk card) get analysis pages too
         pages = [t for t in dict.fromkeys(tickers + ideas) if t not in (*EXCLUDE, MARKET, FX)]  # tickers that get an analysis page
         bad = {t: s for t, s in update_ohlc(pages, start=a.start).items() if s != "ok" and not s.startswith("no new")}
         print("daily open/high/low:", "ok" if not bad else bad)
         from .fundamentals import update_fundamentals
         bad = {t: s for t, s in update_fundamentals(pages).items() if s != "ok"}
         print("fundamentals:", "ok" if not bad else bad)
+        from . import ratings
+        us = [t for t in pages if not any(ch in t for ch in ".^=")]  # Yahoo keeps rating actions for US listings only
+        st = ratings.update(us)
+        print("analyst rating history:", sum(v == "ok" for v in st.values()), "of", len(us),
+              {t: v for t, v in st.items() if v.startswith("error")} or "")
     elif a.cmd == "import-report":
         h = parse_report(a.pdf, load_instruments())
         for p in h.positions:

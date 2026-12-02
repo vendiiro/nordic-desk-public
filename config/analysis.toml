@@ -28,3 +28,10 @@ distorted_roe_above = 1.0
 drift = 0.07            # stated yearly return in euros the paths are re-centred on; an assumption, shown on the page with +/-2 points
 n_paths = 5000          # bootstrap paths
 block = 21              # days per bootstrap block (about a month)
+
+[allocation]            # Allocation page: Black–Litterman targets and buy-only split (docs/superpowers/specs/2026-11-25-allocation-design.md)
+risk_aversion = 2.5     # delta: neutral returns pi = delta * Sigma * w_market, and the optimiser's risk penalty
+view_weight = 0.5       # share of the way one 12-month view from the Forecasts page moves its stock from the neutral start
+cash_rate = 0.02        # yearly euro cash rate added to the market-implied excess returns (the views are total returns)
+years = 3               # years of daily returns in euros for the Ledoit–Wolf covariance (at least one)
+lock_min = 0.1          # a stock you lock on the Allocation page gets at least this share of the new money

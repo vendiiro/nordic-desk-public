@@ -1,0 +1,4 @@
+# Own short names for tables and cards; they win over the automatic rules in src/nordic_desk/names.py.
+# Ticker = "Short name". The full name still shows on the stock's own page and as the hover title.
+[names]
+TSM = "TSMC"

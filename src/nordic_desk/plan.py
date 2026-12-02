@@ -85,7 +85,7 @@ def run_plan(amount: float, ideas: list[str], info: dict[str, dict], out_dir=Non
     from pathlib import Path
 
     from . import prices
-    from .build import last_full_close
+    from .build import market_close
     from .config import load_holdings, load_instruments, load_tech
     from .panel import eur_panel
 
@@ -93,7 +93,7 @@ def run_plan(amount: float, ideas: list[str], info: dict[str, dict], out_dir=Non
     with open(target_path, "rb") as f:
         cfg = tomllib.load(f)
     load = lambda t: prices.load(t, root=price_root)
-    end = end or last_full_close(load("SPY"))
+    end = end or market_close(price_root)
     cut = lambda s: s[s.index <= pd.Timestamp(end)]
     h = load_holdings(holdings_path)
     inst = load_instruments()

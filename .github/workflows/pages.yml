@@ -1,0 +1,45 @@
+# Public site: the landing page (docs/site) plus the live demo (invented portfolio, real public prices).
+# Runs only in the public copy; the private repo never publishes anything.
+name: pages
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays, so the demo's prices stay about a week old at most
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'vendiiro/nordic-desk-public'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - name: Build the demo (invented portfolio, public prices from Yahoo)
+        run: uv run --no-sync nordic-desk demo
+      - name: Assemble the site
+        run: |
+          mkdir _site
+          cp -r docs/site/. _site/
+          cp -r out/demo-public/out/site _site/demo
+      - name: Privacy scan of everything that gets published
+        run: uv run --no-sync python -m nordic_desk.publish --scan _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
