@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 BANNER = ('<div class="demo-banner" role="note" style="background:#1b222b;color:#f8fafc;font:14px/1.45 system-ui,sans-serif;'
-          'padding:8px 16px;text-align:center">Demo: real public prices, an <b>invented portfolio</b>. '
+          'padding:8px 16px;text-align:center">Demo: <b>simulated prices</b> and an <b>invented portfolio</b>, no real companies. '
           'Search, the Allocation basket and Import need the desk on your own computer. Not investment advice.</div>')
 SHIM = ('<script>(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).startsWith("/api/")?Promise.resolve(new Response('
         'JSON.stringify({error:"Not available in the demo. Run the desk on your own computer."}),'
@@ -18,6 +18,11 @@ SHIM = ('<script>(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).starts
 SERVER_ONLY = ("import.html", "sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png")
 _MANIFEST = re.compile(r'<link rel="manifest"[^>]*>')
 _SW = re.compile(r"if \('serviceWorker' in navigator.*?\.catch\(\(\) => \{\}\);")
+# The footers and notes say where numbers come from; in the demo they come from the simulation.
+SOURCES = (("Yahoo annual statements", "simulated annual statements"), ("Or browse Yahoo lists", "Or browse lists"),
+           ("companies Yahoo lists as", "companies listed as"), ("Yahoo has none", "the demo has none"),
+           ("Yahoo Finance", "simulated data"), ("the Nordnet report", "the demo's invented holdings"),
+           ("Nordnet report", "invented holdings"), ("Yahoo", "the data source"))
 _IMPORT = re.compile(r'<a href="(?:\.\./)?import\.html"[^>]*>Import</a>')
 
 
@@ -32,6 +37,8 @@ def demoize(html: str) -> str:
         return html
     html = _SW.sub("", _MANIFEST.sub("", html))
     html = _IMPORT.sub("", html)
+    for old, new in SOURCES:
+        html = html.replace(old, new)
     return html.replace("<body>", "<body>\n" + BANNER + SHIM, 1)
 
 

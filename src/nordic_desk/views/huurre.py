@@ -88,6 +88,19 @@ PICK_SCRIPT = """
   boxes.forEach(b => b.addEventListener('change', () => {
     order = b.checked ? [...order, b.value] : order.filter(v => v !== b.value); paint();
   }));
+  const wl = document.getElementById('cmp-wl');
+  if (wl) {  // the weekly list chosen above is the one whose stocks can be compared with yours
+    const names = JSON.parse(wl.dataset.names);
+    document.querySelectorAll('[data-wl-root] .wl-chips button').forEach(btn => btn.addEventListener('click', () => {
+      wl.querySelectorAll('label.chip').forEach(l => {
+        const on = l.dataset.wl.split(' ').includes(btn.dataset.wl), box = l.querySelector('input'); l.hidden = !on;
+        if (!on && box.checked) { box.checked = false; order = order.filter(v => v !== box.value); }
+      });
+      wl.querySelectorAll('label.chip:not([hidden]) input').forEach(box => {  // the list's own stocks join the chart, up to six lines
+        if (!box.checked && order.length < 6) { box.checked = true; order = [...order, box.value]; } });
+      document.getElementById('cmp-wl-name').textContent = 'This week: ' + names[btn.dataset.wl]; paint();
+    }));
+  }
   paint();
 })();
 </script>"""
@@ -129,6 +142,7 @@ th:has(.own) { display: flex; align-items: center; }
 .facts > div { display: flex; justify-content: space-between; gap: var(--space-sm); padding: var(--space-xs) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
 .facts dt { color: var(--color-muted); font-size: var(--text-sm); }
 .facts dd { margin: 0; text-align: end; white-space: nowrap; }
+.chip[hidden] { display: none; }
 .chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); flex-basis: 100%; }
 .chip-label { font-size: var(--text-sm); color: var(--color-ink-2, inherit); min-width: 12ch; }
 .compare .s5 { --c: oklch(52% 0.14 25); } .compare .s6 { --c: oklch(48% 0.1 200); }
@@ -269,7 +283,10 @@ def compare_block(desk: dict) -> str:
     c = desk["compare"]
     tickers = list(c["series"])
     on_desk = [r["ticker"] for r in desk["watchlist"] if r["ticker"] in c["series"]]
+    lists0 = {k: v for k, v in c.get("lists", {}).items() if v["tickers"]}
+    first0 = next(iter(lists0), None)
     default = on_desk[:DEFAULT_CMP]
+    default += [t for t in (lists0[first0]["tickers"] if first0 else []) if t not in default][:MAX_CMP - len(default)]  # the open list starts selected
     tags = c.get("tags", {})
     stats = {r["ticker"]: r for r in desk["watchlist"]} | c.get("stats", {})
     held = {r["ticker"] for r in desk["watchlist"] if r["held"]} | {t for t, g in tags.items() if "held" in g}
@@ -277,19 +294,20 @@ def compare_block(desk: dict) -> str:
     series.append((c["spy"], "ref"))
     fit = {i for i, (_, _, *t) in enumerate(series) if not t or t[0] in default}
     chart = line_chart(series, c["dates"], w=900, h=300, base=100, label="Selected stocks rebased to 100 one year ago, with SPY", fit=fit, data=True)
-    chip = lambda t, note="": (f'<label class="chip"><input type="checkbox" name="cmp" value="{esc(t)}"{" checked" if t in default else ""}>'
+    chip = lambda t, note="", attrs="": (f'<label class="chip"{attrs}><input type="checkbox" name="cmp" value="{esc(t)}"{" checked" if t in default else ""}>'
                                f'<span class="sw"></span>{esc(t)}{"<span class=\"own\">held</span>" if t in held else ""}{note}</label>')
     groups = [("On your desk", [chip(t) for t in on_desk])]
     extra_held = [t for t in tickers if t not in on_desk and "held" in tags.get(t, [])]
     if extra_held:
         groups.append(("Also held", [chip(t) for t in extra_held]))
-    by_list: dict[str, list[str]] = {}
-    for t in tickers:
-        lists = [g for g in tags.get(t, []) if g != "held"]
-        if t not in on_desk and lists:
-            by_list.setdefault(lists[0], []).append(chip(t, f'<span class="own" title="also on: {esc(", ".join(lists[1:]))}">+{len(lists) - 1}</span>' if len(lists) > 1 else ""))
-    groups += [(f"This week: {name}", chips) for name, chips in by_list.items()]
+    lists = {k: v for k, v in c.get("lists", {}).items() if v["tickers"]}
+    first = next(iter(lists), None)
     boxes = "".join(f'<div class="chip-group"><span class="chip-label">{esc(g)}</span>{"".join(cs)}</div>' for g, cs in groups)
+    if lists:  # the weekly list picked in the Weekly watchlists panel decides which of its stocks can be compared
+        picks = "".join(chip(t, attrs=f' data-wl="{esc(" ".join(k for k in tags[t] if k in lists))}"' + ("" if first in tags[t] else " hidden"))
+                        for t in tickers if t not in on_desk and any(k in lists for k in tags.get(t, [])))
+        names = esc(json.dumps({k: v["label"] for k, v in lists.items()}, separators=(",", ":")))
+        boxes += (f'<div class="chip-group" id="cmp-wl" data-names="{names}"><span class="chip-label" id="cmp-wl-name">This week: {esc(lists[first]["label"])}</span>{picks}</div>')
     pe = lambda t: (lambda v: f"{v:.1f}" if v else "none")(((desk["detail"].get(t) or {}).get("facts") or {}).get("pe_trailing"))
     rows = "".join(
         f'<tr data-row="{esc(t)}"{"" if t in default else " hidden"}><th scope="row"><span class="sw"></span>{esc(t)}</th>'

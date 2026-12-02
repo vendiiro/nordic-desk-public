@@ -18,7 +18,7 @@ MIN_DAYS = WINDOW + 2
 
 def extend_compare(desk: dict, watchlists: dict | None, price_root: Path | None = None,
                    instruments_path: str = "config/instruments.toml") -> dict:
-    """Add held and weekly-pick stocks to desk["compare"]: series (rebased to 100), stats, tags (held / list labels).
+    """Add held and weekly-pick stocks to desk["compare"]: series (rebased to 100), stats, tags ("held" and list keys), lists (key -> label and tickers with prices).
     Stocks without enough prices, or quoted in a currency other than USD or EUR, are left out."""
     c = desk["compare"]
     c.setdefault("stats", {})
@@ -28,12 +28,14 @@ def extend_compare(desk: dict, watchlists: dict | None, price_root: Path | None 
     for h in desk.get("impact", {}).get("holdings", []):
         if h["ticker"] not in on_desk:
             tags.setdefault(h["ticker"], []).append("held")
-    for lst in ((watchlists or {}).get("lists") or {}).values():
+    lists = {k: {"label": v["label"], "tickers": []} for k, v in ((watchlists or {}).get("lists") or {}).items()}
+    for k, lst in ((watchlists or {}).get("lists") or {}).items():
         for t in lst.get("tickers", []):
             if t not in on_desk:
                 tags.setdefault(t, [])
-                if lst["label"] not in tags[t]:
-                    tags[t].append(lst["label"])
+                if k not in tags[t]:
+                    tags[t].append(k)
+    c["lists"] = lists  # one entry per weekly list, in tab order; tickers filled below once their prices are found
     if not tags:
         return desk
     root = price_root or prices.ROOT
@@ -56,6 +58,9 @@ def extend_compare(desk: dict, watchlists: dict | None, price_root: Path | None 
         c["series"][t] = rebased(aligned, len(dates) - 1)
         c["stats"][t] = stock_stats(s, spy)
         c["tags"][t] = tg
+        for k in tg:
+            if k in lists:
+                lists[k]["tickers"].append(t)
     return desk
 
 

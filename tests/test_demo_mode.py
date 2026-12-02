@@ -41,3 +41,9 @@ def test_active_reads_the_marker_file(tmp_path):
     assert not demomode.active(tmp_path)
     (tmp_path / MARKER).write_text("", encoding="utf-8")
     assert demomode.active(tmp_path)
+
+
+def test_sources_say_simulated_not_yahoo_or_nordnet():
+    page = "<body><p>Prices from Yahoo Finance; holdings from the Nordnet report of 2 Dec.</p><p>Or browse Yahoo lists</p></body>"
+    out = demomode.demoize(page)
+    assert "Yahoo" not in out and "Nordnet" not in out and "simulated data" in out

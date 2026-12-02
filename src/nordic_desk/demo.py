@@ -1,10 +1,11 @@
-"""The public demo: the real desk built in its own folder from an invented portfolio and real public prices.
+"""The public demo: the real desk built in its own folder from an invented portfolio and simulated prices.
 
-    nordic-desk demo            # fetches public prices, builds out/demo-public/out/site
+    nordic-desk demo            # builds out/demo-public/out/site, offline
 
-Nothing private is read. The folder gets a copy of the tracked config files (never `*.local.*`), a made-up
-holdings file, and its own data/ and out/, and the weekly refresh runs inside it. Prices are real public data
-(Yahoo, daily open/high/low/close); the portfolio and the amounts are invented and say so.
+Nothing private is read and nothing is fetched. The folder gets a copy of the tracked config files (never
+`*.local.*`), an invented universe of companies and a made-up holdings file, and its own data/ and out/. The weekly
+refresh runs inside it with a stand-in for `yfinance` (`demofeed.py`) that simulates every price and company fact,
+so no real market data is published.
 """
 from __future__ import annotations
 
@@ -15,20 +16,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import demofeed
+
 MARKER = ".nordic-desk-demo"
 DEFAULT_DIR = Path("out") / "demo-public"
 RESERVED = ("config", "data", "out", "profiles")
 
-# Invented example portfolio: well-known tickers, made-up quantities and euro values.
+# Invented example portfolio: invented companies, made-up quantities and euro values.
 POSITIONS = (
-    ("Microsoft", "MSFT", 6, 2400.0),
-    ("Apple", "AAPL", 10, 2100.0),
-    ("Alphabet A", "GOOGL", 8, 1300.0),
-    ("JPMorgan Chase", "JPM", 5, 1100.0),
-    ("Exxon Mobil", "XOM", 9, 900.0),
-    ("Costco", "COST", 1, 800.0),
-    ("Eli Lilly", "LLY", 1, 700.0),
-    ("Nordnet Suomi Indeksi", "^OMXH25", 4, 1500.0),
+    ("Routa Systems", "ROUTA", 12, 2400.0),
+    ("Kaste Water", "KASTE", 15, 1600.0),
+    ("Hanki Foods", "HANKI", 10, 1300.0),
+    ("Tuisku Energy", "TUISKU", 14, 1100.0),
+    ("Usva Health", "USVA", 6, 1000.0),
+    ("Laine Logistics", "LAINE", 9, 900.0),
+    ("Helsinki Index Fund", "^OMXH25", 4, 1500.0),
 )
 CASH_EUR = 400.0
 
@@ -51,8 +53,36 @@ def copy_config(src: str | Path, dst: str | Path) -> None:
             shutil.copy2(f, dst / f.name)
 
 
+def write_universe(config: str | Path) -> None:
+    """Replace the tracked watchlist, instrument, ideas and theme files with the invented universe."""
+    config = Path(config)
+    stocks = [t for t, c in demofeed.UNIVERSE.items() if c.kind == "EQUITY"]
+    etfs = [t for t, c in demofeed.UNIVERSE.items() if c.kind == "ETF" and t != "SPY"]
+    tech = [t for t in stocks if demofeed.UNIVERSE[t].tech]
+    quote = lambda xs: ", ".join(f'"{x}"' for x in xs)  # noqa: E731
+    (config / "watchlist.toml").write_text(
+        "# Invented companies for the public demo.\n" f"tickers = [{quote(stocks)}]\n\ntech = [{quote(tech)}]\n", encoding="utf-8")
+    inst = []
+    for t, c in demofeed.UNIVERSE.items():
+        if t in ("SPY",):
+            continue
+        name = "Helsinki Index Fund" if t == "^OMXH25" else c.name
+        inst += [f'["{name}"]', f'ticker = "{t}"', f'currency = "{c.currency}"', f"tech = {str(c.tech).lower()}", 'note = ""', ""]
+    (config / "instruments.toml").write_text("\n".join(inst), encoding="utf-8")
+    (config / "ideas.toml").write_text(
+        "# Invented ideas for the public demo.\n" f"diversify = [{quote(['HEALX', 'VIRTA', 'NORMA', 'KUURA'])}]\n"
+        f"growth = [{quote(['SELKA', 'PILVI', 'AALTO'])}]\n", encoding="utf-8")
+    (config / "themes.toml").write_text(
+        "# Invented candidate pools for the public demo.\n\n[ai-chips]\ntech = true\n"
+        'tickers = ["SELKA", "AALTO"]\n\n[software]\ntech = true\ntickers = ["PILVI", "ROUTA"]\n\n'
+        '[healthcare]\ntickers = ["USVA", "HEALX"]\n\n[defensives]\ntickers = ["HANKI", "KASTE", "VIRTA"]\n\n'
+        '[energy]\ntickers = ["TUISKU"]\n\n[financials]\ntickers = ["NORMA"]\n\n[consumer]\ntickers = ["KUURA"]\n',
+        encoding="utf-8")
+    (config / "names.toml").write_text("[names]\n", encoding="utf-8")
+
+
 def _run(args: list[str], cwd: Path) -> int:
-    code = "from nordic_desk.build import main; main()"
+    code = "from nordic_desk.demofeed import install; install(); from nordic_desk.build import main; main()"
     return subprocess.run([sys.executable, "-c", code, *args], cwd=cwd).returncode
 
 
@@ -68,6 +98,7 @@ def run_demo(work: Path = DEFAULT_DIR, config: str | Path = "config", runner=Non
     (work / MARKER).write_text("invented portfolio, public prices\n", encoding="utf-8")
     shutil.rmtree(work / "config", ignore_errors=True)  # a stale copy must not keep an old private file
     copy_config(config, work / "config")
+    write_universe(work / "config")
     write_holdings(work / "config" / "holdings.local.toml", today or dt.date.today().isoformat())
     (runner or _run)(["weekly"], work)
     f = work / "out" / "refreshed.json"

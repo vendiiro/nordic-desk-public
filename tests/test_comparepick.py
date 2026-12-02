@@ -21,7 +21,8 @@ def test_extra_tickers_are_held_stocks_and_weekly_picks(built):
     extend_compare(desk, WL, out.parent / "prices", "config/instruments.toml")
     c = desk["compare"]
     assert "ZZZ" in c["series"] and len(c["series"]["ZZZ"]) == len(c["dates"])
-    assert c["tags"]["ZZZ"] == ["Diversifiers", "Growth with room"]  # a pick on two lists is one chip
+    assert c["tags"]["ZZZ"] == ["div", "g"]  # a pick on two lists is one chip
+    assert c["lists"]["div"] == {"label": "Diversifiers", "tickers": ["ZZZ"]} and c["lists"]["g"]["tickers"] == ["ZZZ"]
     assert "AAPL" not in c["tags"]  # already on the desk watchlist
     assert c["tags"].get("^OMXH25") == ["held"] or "^OMXH25" not in c["series"]
     assert abs(c["series"]["ZZZ"][0] - 100) < 1e-9
@@ -48,7 +49,8 @@ def test_chips_are_grouped_and_every_stock_has_a_row(built):
     html = compare_block(desk)
     assert 'value="ZZZ"' in html and html.count('value="ZZZ"') == 1
     assert 'data-row="ZZZ"' in html
-    assert "Diversifiers" in html and "Growth with room" in html
+    assert 'data-wl="div g"' in html and "This week: Diversifiers" in html  # shown for the first list, hidden for the others
+    assert '"g":"Growth with room"' in html.replace("&quot;", '"')
     assert 'class="own">held</span>' in html
 
 
@@ -81,3 +83,11 @@ def test_compare_shows_correlations_for_the_chosen_stocks(built):
     desk, _, _ = built
     html = compare_block(desk)
     assert 'id="cmp-corr"' in html and "How they move together" in html and "data-corr=" in html
+
+
+def test_open_list_starts_selected_beside_your_own_stocks(built):
+    desk, _, out = built
+    _add_prices(out, "ZZZ")
+    extend_compare(desk, WL, out.parent / "prices", "config/instruments.toml")
+    html = compare_block(desk)
+    assert 'value="ZZZ" checked' in html and html.count(" checked>") <= 6

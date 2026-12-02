@@ -1,11 +1,11 @@
-# Public site: the landing page (docs/site) plus the live demo (invented portfolio, real public prices).
+# Public site: the landing page (docs/site) plus the live demo (invented portfolio, simulated prices; nothing is fetched).
 # Runs only in the public copy; the private repo never publishes anything.
 name: pages
 on:
   push:
     branches: [main]
   schedule:
-    - cron: "17 5 * * 1"   # Mondays, so the demo's prices stay about a week old at most
+    - cron: "17 5 * * 1"   # Mondays, so the simulated prices keep reaching the latest day
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
-      - name: Build the demo (invented portfolio, public prices from Yahoo)
+      - name: Build the demo (invented companies, simulated prices, offline)
         run: uv run --no-sync nordic-desk demo
       - name: Assemble the site
         run: |

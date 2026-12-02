@@ -45,7 +45,7 @@ def test_run_demo_builds_in_its_own_folder_in_order(tmp_path):
     assert [a for a, _ in calls] == [["weekly"]]
     assert all(c == work for _, c in calls)
     held = (work / "config" / "holdings.local.toml").read_text(encoding="utf-8")
-    assert "PRIVATE" not in held and "never copied" not in held and "MSFT" in held
+    assert "PRIVATE" not in held and "never copied" not in held and "ROUTA" in held
     assert (work / "config" / "watchlist.toml").exists()
     assert res["failed"] == [] and res["site"] == work / "out" / "site"
 
@@ -88,3 +88,15 @@ def test_run_demo_refuses_a_folder_it_did_not_make(tmp_path):
     with pytest.raises(ValueError):
         demo.run_demo(work, config=tmp_path / "config", runner=lambda a, c: 0, today="2026-12-02")
     assert (work / "notes.txt").exists()
+
+
+def test_universe_files_load_and_only_name_invented_companies(tmp_path):
+    from nordic_desk import demofeed
+    from nordic_desk.config import load_ideas, load_instruments, load_tech, load_watchlist
+    demo.write_universe(tmp_path)
+    wl, inst = load_watchlist(tmp_path / "watchlist.toml"), load_instruments(tmp_path / "instruments.toml")
+    assert set(wl) <= set(demofeed.UNIVERSE) and set(load_tech(tmp_path / "watchlist.toml")) <= set(wl)
+    assert {i.ticker for i in inst.values()} <= set(demofeed.UNIVERSE)
+    assert all(t in demofeed.UNIVERSE for ts in load_ideas(tmp_path / "ideas.toml").values() for t in ts)
+    held = {t for _, t, _, _ in demo.POSITIONS}
+    assert held <= set(demofeed.UNIVERSE)
